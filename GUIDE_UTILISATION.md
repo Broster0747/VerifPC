@@ -1,0 +1,87 @@
+# VerifPC — Guide d'utilisation
+
+**VerifPC** est un petit outil portable, en français, qui fonctionne **hors ligne**, **sans installation**
+et **sans droits administrateur** pour les contrôles ordinaires. Il aide à vérifier l'état général d'un PC
+**avant de l'acheter** (occasion ou reconditionné).
+
+> VerifPC est informatif : il ne certifie pas la machine et ne garantit pas l'absence de défaut.
+
+---
+
+## 1. Démarrage (30 secondes)
+
+1. Copiez **tout le dossier `VerifPC`** (tous les fichiers) sur une clé USB, ou directement sur le PC à examiner.
+2. Branchez la clé sur le PC à examiner et allumez le PC.
+3. Double-cliquez sur **`LANCER_VerifPC.cmd`**.
+4. Une fenêtre s'ouvre : les contrôles défilent (quelques secondes à quelques dizaines de secondes).
+5. Lisez le résumé global, puis cliquez sur chaque ligne pour voir le détail.
+
+Si une fenêtre d'avertissement « Windows a protégé votre ordinateur » (SmartScreen) apparaît :
+cliquez sur **Informations complémentaires** puis **Exécuter quand même**. VerifPC ne contient aucun
+programme inconnu : c'est un simple script utilisant Windows PowerShell, déjà présent dans Windows.
+
+Aucune installation, aucun redémarrage, aucune modification du PC : vous pouvez retirer la clé à tout
+moment après avoir fermé la fenêtre.
+
+## 2. Lire les résultats
+
+Chaque contrôle a un statut :
+
+| Statut | Couleur | Signification |
+|---|---|---|
+| **Réussi** | vert | Le contrôle a été fait et rien d'anormal n'a été trouvé. |
+| **À surveiller** | orange | Un point mérite une vérification complémentaire (l'alerte explique quoi faire). |
+| **Échec** | rouge | Un vrai problème a été détecté (l'alerte explique sa gravité). |
+| **Indisponible** | gris | Windows n'a pas fourni l'information sur cette machine. **Ce n'est pas une panne.** |
+| **Droits requis** | violet | Ce contrôle aurait besoin d'une exécution en administrateur. Les autres contrôles continuent. |
+
+Chaque alerte indique **ce qu'elle signifie**, sa **gravité** et **quoi vérifier**.
+
+## 3. Enregistrer un rapport
+
+En bas de la fenêtre :
+
+- **Enregistrer le rapport TXT** — rapport lisible dans le Bloc-notes.
+- **Enregistrer le rapport HTML** — rapport coloré, imprimable, avec la liste de contrôle physique.
+- **Rapport batterie détaillé** — génère le rapport officiel de Windows (puissance d'origine, capacité
+  actuelle, historique d'utilisation), à ouvrir dans un navigateur.
+- **Inspection physique** — liste de contrôle à faire à la main (écran, clavier, ports, etc.).
+- **Journal de diagnostic** — détail technique de ce qui n'a pas pu être lu, utile si vous demandez de l'aide.
+
+Par défaut, la boîte de dialogue propose d'enregistrer **à côté du logiciel** (par exemple sur la clé USB).
+Vous pouvez choisir n'importe quel dossier. Les numéros de série sont **masqués par défaut** ; décochez la
+case « Masquer les numéros de série » si vous souhaitez les faire apparaître dans le rapport.
+
+## 4. Contrôles nécessitant l'administrateur (facultatif)
+
+Trois informations demandent des droits élevés sur certaines machines : **activation de Windows**,
+**Secure Boot**, **chiffrement BitLocker** et **détails SMART avancés des disques**. VerifPC les signale
+par le statut violet « Droits requis » et poursuit tous les autres contrôles. Si vous le souhaitez,
+cliquez sur **« Relancer en administrateur »** (une confirmation Windows s'affiche). Ce n'est pas obligatoire.
+
+## 5. Inspection physique (indispensable)
+
+Beaucoup de défauts d'occasion ne se voient pas dans Windows : VerifPC fournit donc une **liste de contrôle
+physique** à cocher devant le vendeur : écran, charnières, clavier, pavé tactile, ports, caméra, haut-parleurs,
+ventilateurs, chargeur, châssis. Elle est incluse dans le rapport HTML imprimable et accessible via le bouton
+« Inspection physique ».
+
+## 6. En cas de problème
+
+- Si la fenêtre ne s'ouvre pas : ouvrez `LANCER_VerifPC.cmd`, un message explique l'erreur et la fenêtre reste ouverte.
+- Si un contrôle échoue : le bouton **Journal de diagnostic** montre ce qui s'est passé, sans jargon inutile.
+- Vous pouvez aussi lancer le mode console : ouvrez PowerShell dans le dossier et exécutez
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\VerifPC.ps1 -SansInterface`.
+
+## 7. Fichiers du dossier
+
+| Fichier | Rôle |
+|---|---|
+| `LANCER_VerifPC.cmd` | Le lanceur à double-cliquer. |
+| `VerifPC.ps1` | Le programme lui-même (ne pas modifier). |
+| `LIRE_MOI.txt` | Démarrage rapide en 3 lignes. |
+| `GUIDE_UTILISATION.md` | Ce guide. |
+| `LIMITES_ET_STATUTS.md` | Ce que Windows permet (ou non) de lire, détail des statuts. |
+| `TESTS_EFFECTUES.md` | Les tests réellement effectués pendant la création. |
+
+VerifPC n'accède pas à Internet, n'installe rien, ne modifie rien au système et ne supprime aucune donnée.

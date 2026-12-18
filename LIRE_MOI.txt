@@ -1,0 +1,28 @@
+VERIFPC - Verification de l'etat general d'un PC avant achat
+=============================================================
+
+DEMARRAGE RAPIDE
+1. Copier TOUT ce dossier sur une cle USB (ou sur le PC a examiner).
+2. Double-cliquer sur :  LANCER_VerifPC.cmd
+3. Attendre la fin des controles, lire le resume, cliquer sur les
+   lignes pour le detail.
+4. Enregistrer un rapport (TXT ou HTML) avec les boutons du bas.
+
+IMPORTANT
+- Aucune installation, aucun acces Internet, aucun droit
+  administrateur requis pour les controles ordinaires.
+- Rien n'est modifie sur le PC : l'outil ne fait que lire.
+- Si Windows affiche un avertissement SmartScreen : cliquer sur
+  "Informations complementaires" puis "Executer quand meme".
+
+FICHIERS
+- LANCER_VerifPC.cmd ......... le lanceur a double-cliquer
+- VerifPC.ps1 ................ le programme
+- GUIDE_UTILISATION.md ....... guide pas a pas
+- LIMITES_ET_STATUTS.md ...... signification des statuts et
+                               limites de chaque controle
+- TESTS_EFFECTUES.md ......... tests realises pendant la creation
+
+VerifPC est informatif : il ne certifie pas l'etat de la machine
+et ne garantit pas l'absence de defaut. Terminez toujours par
+l'inspection physique fournie dans le rapport.

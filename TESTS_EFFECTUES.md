@@ -1,0 +1,45 @@
+# VerifPC — Tests réellement effectués pendant la création
+
+L'outil a été développé dans un environnement Linux qui **ne dispose pas de Windows ni d'interface
+graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
+script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
+
+## Tests exécutés réellement
+
+1. **Validation de syntaxe complète** du script avec le moteur PowerShell 7.4 (même analyseur de
+   syntaxe que PowerShell 5.1) : aucune erreur, aucun avertissement.
+2. **Mode `-AutoTest`** exécuté : génération réelle d'un rapport TXT et d'un rapport HTML à partir de
+   données d'exemple. Vérifié dans les fichiers produits :
+   - en-tête avec date, version, modèle ;
+   - résumé global avec compteurs corrects (4 réussis, 1 à surveiller, 1 droits requis) ;
+   - verdict global cohérent ;
+   - liste de contrôle physique présente ;
+   - note de non-certification présente.
+3. **Masquage des numéros de série** vérifié dans les deux sens :
+   - rapport par défaut : séries remplacées par « •••••• (masqué) » ;
+   - rapport avec séries : valeurs d'exemple présentes.
+4. **Robustesse maximale** : exécution réelle des 11 contrôles dans un environnement **sans Windows,
+   sans WMI, sans journaux, sans `powercfg`** (équivalent d'une machine très dégradée) :
+   - aucun crash, code de sortie 0 ;
+   - chaque contrôle est retombé proprement sur « Indisponible » ou « Échec » avec message clair ;
+   - les erreurs ont bien été inscrites au journal de diagnostic ;
+   - le rapport console complet a été généré et sauvegardé (`-RapportChemin`).
+5. **Analyse du rapport batterie XML** (`powercfg /batteryreport /XML`) validée sur un fichier XML
+   synthétique reprenant la structure réelle (espaces de noms, séparateurs de milliers) :
+   capacité nominale, capacité actuelle et nombre de cycles extraits correctement (santé 72 % calculée).
+6. **Décodage de l'état antivirus** (Centre de sécurité Windows) validé sur trois valeurs réelles
+   (actif, inactif, définitions obsolètes).
+7. **Encodage** : le script est enregistré en UTF-8 avec BOM (requis par PowerShell 5.1 pour les
+   accents) ; le lanceur `.cmd` est en ASCII pur avec gestion des chemins contenant des espaces
+   (`"%~dp0..."`).
+
+## Tests non réalisables ici (à faire sur un vrai PC Windows 10/11)
+
+- L'affichage de la fenêtre WPF et les clics sur les boutons (le code XAML est standard et minimal,
+  mais il n'a pas pu être rendu dans cet environnement).
+- Les lectures WMI réelles (elles sont testées sur machine réelle au premier lancement : tout échec
+  retombe sur « Indisponible » + journal, comme démontré au point 4).
+- Génération du rapport batterie officiel par `powercfg` sur une vraie batterie.
+
+C'est précisément pour ces points que le journal de diagnostic intégré existe : en cas de souci sur
+une machine réelle, le bouton « Journal de diagnostic » montre exactement ce qui n'a pas fonctionné.

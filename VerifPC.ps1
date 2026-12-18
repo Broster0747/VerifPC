@@ -1,0 +1,1641 @@
+﻿#requires -Version 5.1
+<#
+    VerifPC — Contrôle de l'état général d'un PC avant achat.
+
+    Utilisation normale :
+        Lancer LANCER_VerifPC.cmd (à côté de ce fichier).
+
+    Options avancées :
+        -SansInterface          mode console (aucune fenêtre)
+        -AutoTest               génère un rapport d'exemple pour tester l'outil
+        -RapportChemin <chemin> avec -SansInterface : écrit aussi un rapport TXT
+
+    Cet outil ne modifie rien au système, n'installe rien, n'accède pas à
+    Internet et ne demande pas de droits administrateur pour les contrôles
+    ordinaires. Les contrôles nécessitant des droits élevés sont signalés.
+#>
+[CmdletBinding()]
+param(
+    [switch]$SansInterface,
+    [switch]$AutoTest,
+    [string]$RapportChemin
+)
+
+$script:VersionOutil  = '1.0.0'
+$script:Journal       = New-Object System.Collections.Generic.List[string]
+$script:MasquerSeries = $true
+$script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
+
+# ------------------------------------------------------------------ statuts --
+$script:StatutLibelles = @{
+    Reussi       = 'Réussi'
+    Surveiller   = 'À surveiller'
+    Echec        = 'Échec'
+    Indisponible = 'Indisponible'
+    DroitsRequis = 'Droits requis'
+}
+$script:StatutSymboles = @{
+    Reussi       = [char]0x2714   # ✔
+    Surveiller   = [char]0x26A0   # ⚠
+    Echec        = [char]0x2716   # ✖
+    Indisponible = [char]0x25CB   # ○
+    DroitsRequis = [char]0x25B2   # ▲
+}
+$script:StatutCouleurs = @{
+    Reussi       = '#1B5E20'
+    Surveiller   = '#B45309'
+    Echec        = '#B00020'
+    Indisponible = '#616161'
+    DroitsRequis = '#6A1B9A'
+}
+
+function Get-LigneStatut {
+    param([string]$Cle)
+    $libelle = $script:StatutLibelles[$Cle]
+    if (-not $libelle) { return $Cle }
+    return ('{0} {1}' -f $script:StatutSymboles[$Cle], $libelle)
+}
+
+function Get-StatutLePlusGrave {
+    param([string[]]$Cles)
+    foreach ($cle in @('Echec', 'Surveiller', 'DroitsRequis', 'Indisponible', 'Reussi')) {
+        if ($Cles -contains $cle) { return $cle }
+    }
+    return 'Indisponible'
+}
+
+function New-Resultat {
+    param(
+        [string]$Nom,
+        [string]$Statut,
+        [string]$Resume,
+        [string]$Texte,
+        [string[]]$Alertes = @()
+    )
+    [pscustomobject]@{
+        Nom     = $Nom
+        Statut  = $Statut
+        Resume  = $Resume
+        Texte   = $Texte
+        Alertes = @($Alertes)
+    }
+}
+
+# ------------------------------------------------------------------ divers ---
+function Write-Journal {
+    param([string]$Source, [string]$Message)
+    $script:Journal.Add(('[{0:yyyy-MM-dd HH:mm:ss}] {1} : {2}' -f (Get-Date), $Source, $Message))
+}
+
+function Get-CimSafe {
+    param([string]$Requete, [string]$Espace = 'root\cimv2')
+    try {
+        return @(Get-CimInstance -Query $Requete -Namespace $Espace -ErrorAction Stop)
+    } catch {
+        Write-Journal -Source ("Requête CIM ({0})" -f $Espace) -Message ("{0} — {1}" -f $Requete, $_.Exception.Message)
+        return @()
+    }
+}
+
+function Get-RegValeur {
+    param([string]$Chemin, [string]$Nom)
+    try {
+        $valeur = Get-ItemProperty -Path $Chemin -Name $Nom -ErrorAction Stop
+        return $valeur.$Nom
+    } catch {
+        return $null
+    }
+}
+
+function Format-Taille {
+    param($Octets)
+    if ($null -eq $Octets -or $Octets -le 0) { return '(non communiqué)' }
+    $v = [double]$Octets
+    if ($v -ge 1TB) { return ('{0:N2} To' -f ($v / 1TB)) }
+    if ($v -ge 1GB) { return ('{0:N0} Go' -f ($v / 1GB)) }
+    if ($v -ge 1MB) { return ('{0:N0} Mo' -f ($v / 1MB)) }
+    return ('{0:N0} octets' -f $v)
+}
+
+function Format-DateFr {
+    param($Date)
+    if ($null -eq $Date -or -not $Date) { return '(non communiquée)' }
+    try { return (Get-Date $Date -Format 'dd/MM/yyyy HH:mm') } catch { return '(date illisible)' }
+}
+
+function Get-TypeMachine {
+    param($Enclosure)
+    $portables = @(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32)
+    $bureaux   = @(3, 4, 5, 6, 7, 15, 16, 17, 23, 24, 26, 28)
+    if ($Enclosure -and $Enclosure.ChassisTypes) {
+        $types = @($Enclosure.ChassisTypes)
+        if ($types | Where-Object { $portables -contains $_ }) { return 'portable' }
+        if ($types | Where-Object { $bureaux   -contains $_ }) { return 'bureau' }
+    }
+    return 'inconnu'
+}
+
+function Get-NomFichierSur {
+    param([string]$Nom)
+    $n = $Nom -replace '[\\/:*?"<>|]', '_'
+    return ($n -replace '\s+', '_')
+}
+
+function Expand-Texte {
+    param([string]$Texte)
+    if ([string]::IsNullOrEmpty($Texte)) { return '' }
+    if ($script:MasquerSeries) {
+        $masque = [string][char]0x2022 + [char]0x2022 + [char]0x2022 + [char]0x2022 + [char]0x2022 + [char]0x2022 + ' (masqué)'
+        return [regex]::Replace($Texte, '\{SERIE:[^}]*\}', $masque)
+    }
+    return [regex]::Replace($Texte, '\{SERIE:([^}]*)\}', [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $m.Groups[1].Value })
+}
+
+function ConvertTo-HtmlTexte {
+    param([string]$Texte)
+    if ([string]::IsNullOrEmpty($Texte)) { return '' }
+    return ($Texte -replace '&', '&amp;' -replace '<', '&lt;' -replace '>', '&gt;')
+}
+
+$script:ChecklistPhysique = @(
+    @{ Zone = 'Écran';            Points = 'Rayures, taches, pixels morts ou collés (afficher une image blanche puis noire plein écran), luminosité uniforme, scintillement.' }
+    @{ Zone = 'Charnières';       Points = 'Ouvrir et fermer plusieurs fois : craquements, écran qui bouge tout seul, base qui se soulève.' }
+    @{ Zone = 'Clavier';          Points = 'Taper un texte complet pour tester chaque touche : touches collantes, molles ou déjà lissées par l''usage.' }
+    @{ Zone = 'Pavé tactile';     Points = 'Déplacer le curseur sur tout l''écran, clic gauche, clic droit, double-clic, glisser-déposer.' }
+    @{ Zone = 'Ports';            Points = 'Tester chaque port accessible avec un accessoire : USB (clé), HDMI/VGA (écran), prise casque, lecteur de carte SD.' }
+    @{ Zone = 'Caméra et micro';  Points = 'Ouvrir l''application Caméra et l''enregistreur vocal : image nette, son audible.' }
+    @{ Zone = 'Haut-parleurs';    Points = 'Jouer un son à volume moyen : les deux côtés fonctionnent, pas de grésillement ni de souffle.' }
+    @{ Zone = 'Ventilateurs';     Points = 'Écouter les bruits anormaux, vérifier que l''air chaud sort, laisser tourner 15 minutes et surveiller la chauffe.' }
+    @{ Zone = 'Chargeur';         Points = 'Brancher et débrancher : la charge monte, le connecteur tient bien, câble et prise sans dégradation.' }
+    @{ Zone = 'Batterie amovible'; Points = 'Si la batterie est amovible : contacts propres, clips en bon état, elle tient bien en place.' }
+    @{ Zone = 'Châssis';          Points = 'Fissures, vis manquantes, traces de chute ou d''ouverture, pieds en caoutchouc présents.' }
+    @{ Zone = 'Accessoires';      Points = 'Chargeur d''origine, câbles, boîte, facture ou documentation fournis par le vendeur.' }
+    @{ Zone = 'Test de charge';   Points = 'Copier un gros fichier sur le disque, lire une vidéo 10 minutes, redémarrer une fois complètement.' }
+)
+
+# --------------------------------------------------------------- contrôles ---
+function Get-ControleSysteme {
+    $os   = @(Get-CimSafe "SELECT Caption, Version, BuildNumber, LastBootUpTime, InstallDate, OSArchitecture FROM Win32_OperatingSystem")
+    $cs   = @(Get-CimSafe "SELECT Manufacturer, Model, SystemFamily, TotalPhysicalMemory FROM Win32_ComputerSystem")
+    $bios = @(Get-CimSafe "SELECT Manufacturer, SMBIOSBIOSVersion, SerialNumber, ReleaseDate FROM Win32_BIOS")
+    $enc  = @(Get-CimSafe "SELECT ChassisTypes FROM Win32_SystemEnclosure")
+
+    if ($os.Count -eq 0) {
+        return (New-Resultat -Nom 'Informations système' -Statut 'Echec' `
+            -Resume "Windows n'a pas répondu aux requêtes système." `
+            -Texte "Les requêtes système (WMI/CIM) ont échoué sur cette machine.`nConsultez le journal de diagnostic pour le détail de l'erreur." `
+            -Alertes @("Windows n'a répondu à aucune requête système. Gravité : élevée si cela se reproduit, sinon réessayez (un simple redémarrage du PC peut suffire)."))
+    }
+
+    $o = $os[0]
+    $edition = if ($o.Caption) { $o.Caption } else { '(édition non communiquée)' }
+    $build   = '{0}.{1}' -f $o.Version, $o.BuildNumber
+    $ubr     = Get-RegValeur 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'UBR'
+    if ($ubr) { $build = '{0}.{1}.{2}' -f $o.Version, $o.BuildNumber, $ubr }
+    $displayVersion = Get-RegValeur 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'DisplayVersion'
+    $architecture = if ($o.OSArchitecture) { $o.OSArchitecture } else { '(non communiquée)' }
+
+    $fabricant = if ($cs.Count -gt 0 -and $cs[0].Manufacturer) { $cs[0].Manufacturer.Trim() } else { '(non communiqué)' }
+    $modele    = if ($cs.Count -gt 0 -and $cs[0].Model)        { $cs[0].Model.Trim() }        else { '(non communiqué)' }
+    $serie     = if ($bios.Count -gt 0 -and $bios[0].SerialNumber) { $bios[0].SerialNumber.Trim() } else { '' }
+    $biosTxt   = '(non communiqué)'
+    if ($bios.Count -gt 0 -and $bios[0].SMBIOSBIOSVersion) {
+        $biosTxt = '{0} {1} (sortie : {2})' -f $bios[0].Manufacturer, $bios[0].SMBIOSBIOSVersion.Trim(), (Format-DateFr $bios[0].ReleaseDate)
+    }
+
+    $typeMachine = Get-TypeMachine -Enclosure $(if ($enc.Count -gt 0) { $enc[0] } else { $null })
+    $typeTxt = switch ($typeMachine) {
+        'portable' { 'Portable (ordinateur avec batterie)' }
+        'bureau'   { 'PC de bureau / fixe' }
+        default    { 'Type non identifiable' }
+    }
+
+    $demarrageTxt = '(non communiquée)'
+    if ($o.LastBootUpTime) {
+        $duree = (Get-Date) - (Get-Date $o.LastBootUpTime)
+        $demarrageTxt = '{0} (allumé depuis {1} j {2} h {3} min)' -f (Format-DateFr $o.LastBootUpTime), $duree.Days, $duree.Hours, $duree.Minutes
+    }
+
+    # --- État d'activation (peut nécessiter des droits élevés) ---
+    $texteActivation = ''
+    $cleActivation = 'Reussi'
+    try {
+        $lic = @(Get-CimInstance -Query "SELECT LicenseStatus FROM SoftwareLicensingProduct WHERE ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction Stop)
+        if ($lic.Count -gt 0) {
+            switch ([int]$lic[0].LicenseStatus) {
+                0 { $texteActivation = 'Windows n''est PAS activé.'; $cleActivation = 'Surveiller' }
+                1 { $texteActivation = 'Windows est activé (licence opérationnelle).' }
+                2 { $texteActivation = 'Windows en période de grâce hors bande.'; $cleActivation = 'Surveiller' }
+                3 { $texteActivation = 'Windows en période de grâce (durée limitée).'; $cleActivation = 'Surveiller' }
+                4 { $texteActivation = 'Licence non authentique (période de grâce).'; $cleActivation = 'Echec' }
+                5 { $texteActivation = 'Windows en mode notification : activation requise.'; $cleActivation = 'Surveiller' }
+                6 { $texteActivation = 'Windows en période de grâce étendue.'; $cleActivation = 'Surveiller' }
+                default { $texteActivation = ('État de licence : code inconnu {0}.' -f $lic[0].LicenseStatus); $cleActivation = 'Indisponible' }
+            }
+        } else {
+            $texteActivation = 'Aucune licence détectée par le service de licences Windows.'
+            $cleActivation = 'Indisponible'
+        }
+    } catch {
+        Write-Journal -Source 'Activation' -Message $_.Exception.Message
+        $texteActivation = 'État d''activation non vérifiable sans droits administrateur (relancez l''outil en administrateur pour ce point).'
+        $cleActivation = 'DroitsRequis'
+    }
+
+    $lignes = @(
+        "Édition            : $edition"
+        $(if ($displayVersion) { "Version            : $displayVersion (build $build)" } else { "Version            : build $build" })
+        "Architecture       : $architecture"
+        "Fabricant          : $fabricant"
+        "Modèle             : $modele"
+        "Type               : $typeTxt"
+        "Numéro de série    : {SERIE:$serie}"
+        "BIOS               : $biosTxt"
+        "Dernier démarrage  : $demarrageTxt"
+        "Installation de Windows : $(Format-DateFr $o.InstallDate)"
+        "Activation         : $texteActivation"
+    )
+    $resume = '{0} — {1} {2}' -f $edition, $fabricant, $modele
+    $script:ResumeMachine = '{0} {1} ({2})' -f $fabricant, $modele, $typeMachine
+
+    $cles = @('Reussi', $cleActivation)
+    $statut = Get-StatutLePlusGrave -Cles $cles
+    $alertes = @()
+    if ($cleActivation -eq 'Surveiller' -or $cleActivation -eq 'Echec') {
+        $alertes += "Activation de Windows : $texteActivation Gravité : moyenne. À faire : demander au vendeur de prouver que la licence est authentique (Paramètres > Système > Activation)."
+    }
+
+    return (New-Resultat -Nom 'Informations système' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleProcesseur {
+    $cpus = @(Get-CimSafe "SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, CurrentClockSpeed, LoadPercentage, SocketDesignation, Status FROM Win32_Processor")
+    if ($cpus.Count -eq 0) {
+        return (New-Resultat -Nom 'Processeur' -Statut 'Indisponible' -Resume "Informations processeur non accessibles." -Texte "Les requêtes vers Win32_Processor n'ont rien renvoyé (voir journal).")
+    }
+    $c = $cpus[0]
+    $nom = if ($c.Name) { ($c.Name -replace '\s+', ' ').Trim() } else { '(nom non communiqué)' }
+    $freqTxt = 'fréquence non communiquée'
+    if ($c.MaxClockSpeed) {
+        $freqTxt = '{0:N1} GHz (fréquence maximale)' -f ([double]$c.MaxClockSpeed / 1000)
+        if ($c.CurrentClockSpeed) { $freqTxt += ' — {0:N1} GHz au moment du contrôle' -f ([double]$c.CurrentClockSpeed / 1000) }
+    }
+
+    $tempTxt = 'Température : non exposée par ce matériel (très courant, pas une panne).'
+    try {
+        $tz = @(Get-CimInstance -Namespace 'root\wmi' -ClassName 'MSAcpi_ThermalZoneTemperature' -ErrorAction Stop)
+        if ($tz.Count -gt 0 -and $tz[0].CurrentTemperature -gt 0) {
+            $celsius = ([double]$tz[0].CurrentTemperature / 10) - 273.15
+            $tempTxt = 'Température ACPI (zone thermique) : {0:N0} °C' -f $celsius
+        }
+    } catch {
+        Write-Journal -Source 'Processeur (température)' -Message $_.Exception.Message
+    }
+
+    $statutCpu = 'Reussi'
+    $alertes = @()
+    if ($c.Status -and $c.Status -ne 'OK') {
+        $statutCpu = 'Surveiller'
+        $alertes += ("Le processeur signale l'état « {0} » au lieu de « OK ». Gravité : moyenne. À faire : redémarrer le PC et relancer le contrôle." -f $c.Status)
+    }
+
+    $chargeTxt = if ($c.LoadPercentage) { '{0} % au moment du contrôle' -f $c.LoadPercentage } else { 'non mesurée' }
+    $lignes = @(
+        "Modèle             : $nom"
+        "Cœurs              : $($c.NumberOfCores) — threads : $($c.NumberOfLogicalProcessors)"
+        "Fréquence          : $freqTxt"
+        "Charge             : $chargeTxt"
+        $tempTxt
+        "Remarque : Windows ne permet pas de mesurer les performances réelles ni de détecter un processeur dégradé. Un test de charge prolongé (copie de fichiers, lecture vidéo 15 minutes) est recommandé."
+    )
+    return (New-Resultat -Nom 'Processeur' -Statut $statutCpu -Resume $nom -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleMemoire {
+    $mods   = @(Get-CimSafe "SELECT DeviceLocator, Manufacturer, PartNumber, Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType FROM Win32_PhysicalMemory")
+    $cs     = @(Get-CimSafe "SELECT TotalPhysicalMemory FROM Win32_ComputerSystem")
+    $arrays = @(Get-CimSafe "SELECT MemoryErrorCorrection FROM Win32_PhysicalMemoryArray")
+
+    if ($mods.Count -eq 0) {
+        return (New-Resultat -Nom 'Mémoire vive (RAM)' -Statut 'Indisponible' -Resume "Modules mémoire non listés par Windows." `
+            -Texte "La liste des barrettes mémoire n'est pas accessible (certaines machines gérées ou BIOS particuliers ne l'exposent pas).`nLa quantité totale reste visible dans les autres contrôles." `
+            -Alertes @())
+    }
+
+    $typesRam = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 34 = 'DDR5' }
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $totalGo = 0.0
+    foreach ($m in $mods) {
+        $cap = 0.0
+        if ($m.Capacity) { $cap = [double]$m.Capacity }
+        $totalGo += ($cap / 1GB)
+        $typeRam = if ($m.SMBIOSMemoryType -and $typesRam[[int]$m.SMBIOSMemoryType]) { $typesRam[[int]$m.SMBIOSMemoryType] } else { 'type inconnu' }
+        $vitesse = if ($m.ConfiguredClockSpeed) { '{0} MT/s' -f $m.ConfiguredClockSpeed }
+                    elseif ($m.Speed) { '{0} MT/s (théorique)' -f $m.Speed }
+                    else { 'vitesse non communiquée' }
+        $fab = if ($m.Manufacturer) { $m.Manufacturer.Trim() } else { 'fabriquant inconnu' }
+        $ref = if ($m.PartNumber) { ($m.PartNumber -replace '\s+', ' ').Trim() } else { 'référence inconnue' }
+        $slot = if ($m.DeviceLocator) { $m.DeviceLocator } else { 'emplacement ?' }
+        $lignes.Add(('  {0} — {1:N0} Go {2} — {3} — {4} — {5}' -f $slot, ($cap / 1GB), $typeRam, $vitesse, $fab, $ref))
+    }
+
+    $totalTxt = if ($cs.Count -gt 0 -and $cs[0].TotalPhysicalMemory) { Format-Taille $cs[0].TotalPhysicalMemory } else { ('{0:N1} Go (somme des modules)' -f $totalGo) }
+    $lignes.Insert(0, ("Quantité totale : {0}" -f $totalTxt))
+
+    $eccTxt = 'correction d''erreurs : information non communiquée'
+    if ($arrays.Count -gt 0 -and $arrays[0].MemoryErrorCorrection) {
+        $eccTxt = switch ([int]$arrays[0].MemoryErrorCorrection) {
+            3 { 'pas de correction d''erreurs (standard sur un PC familial)' }
+            4 { 'parité' }
+            5 { 'ECC 1 bit' }
+            6 { 'ECC multi-bits' }
+            7 { 'CRC' }
+            default { 'correction d''erreurs : code {0}' -f $arrays[0].MemoryErrorCorrection }
+        }
+    }
+    $lignes.Add("Correction d'erreurs (ECC) : $eccTxt")
+    $lignes.Add("Erreurs matérielles de mémoire : Windows ne remonte pas d'erreurs de barrettes sans outil spécialisé. Pour un contrôle complet, un test mémoire dédié (MemTest86 sur clé USB) est nécessaire.")
+
+    $statut = 'Reussi'
+    $alertes = @()
+    if ($totalGo -gt 0 -and $totalGo -lt 4) {
+        $statut = 'Surveiller'
+        $alertes += "Mémoire totale inférieure à 4 Go : insuffisante pour Windows 10/11 récent. Gravité : moyenne à élevée selon l'usage prévu. À faire : vérifier si des barrettes peuvent être ajoutées."
+    }
+    $vitesses = @($mods | Where-Object { $_.ConfiguredClockSpeed } | Select-Object -ExpandProperty ConfiguredClockSpeed -Unique)
+    if ($vitesses.Count -gt 1) {
+        $alertes += ("Les modules ont des vitesses différentes ({0}) : le PC fonctionnera à la vitesse de la plus lente. Gravité : faible." -f ($vitesses -join ', '))
+        if ($statut -eq 'Reussi') { $statut = 'Surveiller' }
+    }
+
+    $resume = '{0} — {1} module(s)' -f $totalTxt, $mods.Count
+    return (New-Resultat -Nom 'Mémoire vive (RAM)' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleStockage {
+    $disques  = @(Get-CimSafe "SELECT Index, Model, Size, InterfaceType, MediaType, SerialNumber FROM Win32_DiskDrive")
+    $phys     = @()
+    try { $phys = @(Get-PhysicalDisk -ErrorAction Stop) } catch { Write-Journal -Source 'Stockage (Get-PhysicalDisk)' -Message $_.Exception.Message }
+    $volumes  = @()
+    try { $volumes = @(Get-Volume -ErrorAction Stop) } catch { Write-Journal -Source 'Stockage (Get-Volume)' -Message $_.Exception.Message }
+    $parts    = @()
+    try { $parts = @(Get-Partition -ErrorAction Stop) } catch { Write-Journal -Source 'Stockage (Get-Partition)' -Message $_.Exception.Message }
+
+    if ($volumes.Count -eq 0) {
+        $ld = @(Get-CimSafe "SELECT DeviceID, VolumeName, Size, FreeSpace, FileSystem FROM Win32_LogicalDisk WHERE DriveType = 3")
+        $volumes = @($ld | ForEach-Object {
+            [pscustomobject]@{
+                DriveLetter  = ($_.DeviceID -replace ':', '')
+                VolumeName   = $_.VolumeName
+                Size         = [double]$_.Size
+                SizeRemaining = [double]$_.FreeSpace
+                FileSystem   = $_.FileSystem
+            }
+        })
+    }
+
+    if ($disques.Count -eq 0) {
+        return (New-Resultat -Nom 'Stockage' -Statut 'Indisponible' -Resume "Aucun disque physique accessible." `
+            -Texte "La liste des disques (Win32_DiskDrive) n'a rien renvoyé. Voir le journal de diagnostic." `
+            -Alertes @("Aucun disque détecté par Windows. Gravité : élevée si cela se confirme (normalement impossible si le PC démarre)."))
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    $alertes = @()
+
+    foreach ($d in $disques) {
+        $idx = [string]$d.Index
+        $p = $phys | Where-Object { [string]$_.DeviceId -eq $idx } | Select-Object -First 1
+
+        $typeTxt = 'type non identifiable (HDD ou SSD ?)'
+        if ($p) {
+            $bus = [string]$p.BusType
+            $mt  = [string]$p.MediaType
+            if ($bus -eq 'NVMe')                        { $typeTxt = 'SSD NVMe' }
+            elseif ($mt -eq 'SSD' -and $bus -eq 'USB')  { $typeTxt = 'SSD sur boîtier USB' }
+            elseif ($mt -eq 'SSD')                      { $typeTxt = 'SSD' }
+            elseif ($mt -eq 'HDD')                      { $typeTxt = 'disque mécanique (HDD)' }
+            elseif ($bus -eq 'USB')                     { $typeTxt = 'disque USB (type interne non identifiable)' }
+        }
+
+        $santeTxt = 'santé non exposée par Windows sur ce matériel'
+        if ($p) {
+            switch ([string]$p.HealthStatus) {
+                'Healthy'   { $santeTxt = 'sain selon Windows' ; $cles += 'Reussi' }
+                'Warning'   {
+                    $santeTxt = 'AVERTISSEMENT de santé signalé par Windows'
+                    $cles += 'Echec'
+                    $alertes += ("Disque « {0} » : Windows signale un avertissement de santé (SMART). Gravité : élevée. À faire : demander le remplacement du disque ou refuser l'achat." -f $d.Model)
+                }
+                'Unhealthy' {
+                    $santeTxt = 'DÉFAILLANT selon Windows'
+                    $cles += 'Echec'
+                    $alertes += ("Disque « {0} » : Windows signale une défaillance du disque (SMART). Gravité : maximale. À faire : ne pas acheter tel quel." -f $d.Model)
+                }
+                default     { $santeTxt = 'état inconnu ({0})' -f $p.HealthStatus ; $cles += 'Indisponible' }
+            }
+        }
+
+        $lignes.Add(('Disque {0} : {1} — {2} — {3}' -f $idx, $d.Model, (Format-Taille $d.Size), $typeTxt))
+        $lignes.Add(("   Interface : {0} — numéro de série : {{SERIE:{1}}}" -f $d.InterfaceType, $d.SerialNumber))
+        $lignes.Add(("   Santé     : {0}" -f $santeTxt))
+
+        if ($p) {
+            try {
+                $rc = $p | Get-StorageReliabilityCounter -ErrorAction Stop
+                if ($rc) {
+                    if ($rc.Temperature)            { $lignes.Add(("   Température disque : {0} °C" -f $rc.Temperature)) }
+                    if ($rc.Wear)                   { $lignes.Add(("   Usure SSD : {0} % de la durée de vie utilisée" -f $rc.Wear)) }
+                    $incorr = 0
+                    if ($rc.ReadErrorsUncorrected)  { $incorr += [int]$rc.ReadErrorsUncorrected }
+                    if ($rc.WriteErrorsUncorrected) { $incorr += [int]$rc.WriteErrorsUncorrected }
+                    if ($incorr -gt 0) {
+                        $cles += 'Echec'
+                        $alertes += ("Disque « {0} » : {1} erreur(s) de lecture/écriture non corrigée(s) enregistrée(s). Gravité : élevée. Risque de perte de données." -f $d.Model, $incorr)
+                    }
+                }
+            } catch {
+                $lignes.Add('   Détails SMART avancés : accès refusé sans droits administrateur (normal sans élévation).')
+            }
+        }
+
+        $ps = @($parts | Where-Object { [string]$_.DiskNumber -eq $idx } | Sort-Object Offset)
+        foreach ($pt in $ps) {
+            $lettreTxt = if ($pt.DriveLetter) { [string]$pt.DriveLetter } else { '' }
+            $vol = $volumes | Where-Object { $lettreTxt -and [string]$_.DriveLetter -eq $lettreTxt } | Select-Object -First 1
+            if ($vol) {
+                $fs = if ($vol.FileSystem) { $vol.FileSystem } else { 'système de fichiers inconnu' }
+                $pct = $null
+                if ($vol.Size -gt 0 -and $null -ne $vol.SizeRemaining) { $pct = [math]::Round((100 * [double]$vol.SizeRemaining / [double]$vol.Size)) }
+                $libreTxt = '{0} libres sur {1} ({2} %)' -f (Format-Taille $vol.SizeRemaining), (Format-Taille $vol.Size), $pct
+                $lignes.Add(("   Volume {0}: {1} — {2} — {3}" -f $lettreTxt, $vol.VolumeName, $fs, $libreTxt))
+                if ($lettreTxt -eq 'C' -and $null -ne $pct -and $pct -lt 10) {
+                    $cles += 'Surveiller'
+                    $alertes += "Le disque système (C:) est rempli à plus de 90 % : le PC risque d'être lent. Gravité : moyenne. À faire : demander au vendeur de libérer l'espace ou négocier le prix."
+                }
+            } else {
+                $lignes.Add(("   Partition {0} : {1} — sans lettre de lecteur (récupération, EFI ou données)" -f $pt.PartitionNumber, (Format-Taille $pt.Size)))
+            }
+        }
+        $lignes.Add('')
+    }
+
+    $lignes.Add("Remarque : le type HDD/SSD et les détails SMART dépendent des pilotes du fabricant. Sur certains disques, Windows ne peut pas les lire sans droits administrateur — ce n'est pas une panne.")
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    if ($cles.Count -eq 0) { $statut = 'Indisponible' }
+    $resume = '{0} disque(s)' -f $disques.Count
+    if ($phys.Count -gt 0) {
+        $types = @($phys | ForEach-Object { $t = [string]$_.MediaType; if ([string]$_.BusType -eq 'NVMe') { 'NVMe' } else { $t } } | Select-Object -Unique)
+        $resume = '{0} disque(s) : {1}' -f $disques.Count, ($types -join ', ')
+    }
+
+    return (New-Resultat -Nom 'Stockage' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleBatterie {
+    $enc = @(Get-CimSafe "SELECT ChassisTypes FROM Win32_SystemEnclosure")
+    $typeMachine = Get-TypeMachine -Enclosure $(if ($enc.Count -gt 0) { $enc[0] } else { $null })
+    $batts     = @(Get-CimSafe "SELECT EstimatedChargeRemaining, BatteryStatus, EstimatedRunTime, DesignVoltage, FullChargeCapacity FROM Win32_Battery")
+    $portBatts = @(Get-CimSafe "SELECT DesignCapacity, FullChargeCapacity, DesignVoltage, Chemistry FROM Win32_PortableBattery")
+
+    if ($typeMachine -eq 'bureau' -and $batts.Count -eq 0) {
+        return (New-Resultat -Nom 'Batterie' -Statut 'Indisponible' -Resume 'PC de type bureau : pas de batterie (normal).' `
+            -Texte "Cette machine a été identifiée comme un PC fixe. Elle ne possède normalement pas de batterie : l'absence de batterie n'est donc pas une anomalie." `
+            -Alertes @())
+    }
+
+    # --- Rapport batterie détaillé de Windows (powercfg) ---
+    $capDesign = $null
+    $capReelle = $null
+    $cycles    = $null
+    $serieBat  = $null
+    $sourceRapport = ''
+    $xmlPath = Join-Path ([System.IO.Path]::GetTempPath()) 'verifpc_batterie.xml'
+    try {
+        $null = & powercfg.exe /batteryreport /XML /OUTPUT "$xmlPath" 2>&1
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $xmlPath)) {
+            $x = New-Object System.Xml.XmlDocument
+            $x.Load($xmlPath)
+            $nodes = $x.SelectNodes("//*[local-name()='Battery']")
+            foreach ($n in $nodes) {
+                if ($n.NodeType -ne 'Element') { continue }
+                $get = {
+                    param([string]$nomLocale)
+                    $c = $n.SelectNodes("./*[local-name()='$nomLocale']")
+                    if ($c.Count -gt 0) { return $c[0].InnerText } else { return $null }
+                }
+                $dCap = & $get 'DesignCapacity'
+                $fCap = & $get 'FullChargeCapacity'
+                $cyc  = & $get 'CycleCount'
+                $sNb  = & $get 'SerialNumber'
+                if ($dCap) { $capDesign = [double]($dCap -replace '[^\d]', '') }
+                if ($fCap) { $capReelle = [double]($fCap -replace '[^\d]', '') }
+                if ($cyc)  { $cycles    = [int]($cyc  -replace '[^\d]', '') }
+                if ($sNb)  { $serieBat  = $sNb.Trim() }
+                if ($capDesign -and $capReelle) { break }
+            }
+            $sourceRapport = 'Rapport batterie Windows (powercfg)'
+        } else {
+            $sourceRapport = 'non généré (powercfg a échoué)'
+            Write-Journal -Source 'Batterie (powercfg)' -Message ("code de sortie : $LASTEXITCODE")
+        }
+    } catch {
+        $sourceRapport = 'non généré (erreur)'
+        Write-Journal -Source 'Batterie (powercfg)' -Message $_.Exception.Message
+    }
+
+    if (-not $capDesign -and $portBatts.Count -gt 0) {
+        if ($portBatts[0].DesignCapacity)     { $capDesign = [double]$portBatts[0].DesignCapacity }
+        if ($portBatts[0].FullChargeCapacity) { $capReelle = [double]$portBatts[0].FullChargeCapacity }
+        if (-not $sourceRapport) { $sourceRapport = 'WMI (Win32_PortableBattery)' }
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+
+    if ($batts.Count -eq 0) {
+        if ($typeMachine -eq 'portable') {
+            $lignes.Add("Aucune batterie détectée sur une machine identifiée comme portable.")
+            $lignes.Add("Gravité : moyenne à élevée. Soit la batterie a été retirée, soit elle est morte ou non reconnue.")
+            $lignes.Add("À faire : vérifier physiquement la présence de la batterie et tester l'autonomie sur secteur débranché.")
+            $lignes.Add("Rapport batterie détaillé : $sourceRapport")
+            return (New-Resultat -Nom 'Batterie' -Statut 'Surveiller' -Resume 'Aucune batterie détectée (machine portable)' -Texte ($lignes -join "`n") `
+                -Alertes @("Aucune batterie détectée sur ce portable. Gravité : moyenne à élevée. À faire : tester l'autonomie avec le vendeur (15 minutes sur batterie)."))
+        }
+        $lignes.Add("Aucune batterie détectée et type de machine non identifié.")
+        $lignes.Add("Si c'est un PC fixe, c'est normal ; si c'est un portable, vérifiez physiquement la présence de la batterie.")
+        $lignes.Add("Rapport batterie détaillé : $sourceRapport")
+        return (New-Resultat -Nom 'Batterie' -Statut 'Indisponible' -Resume 'Aucune batterie détectée' -Texte ($lignes -join "`n") -Alertes @())
+    }
+
+    $b = $batts[0]
+    $charge = if ($null -ne $b.EstimatedChargeRemaining) { '{0} % au moment du contrôle' -f $b.EstimatedChargeRemaining } else { 'non mesurée' }
+    $etatMap = @{
+        1 = 'autre'; 2 = 'inconnu'; 3 = 'complètement chargée'; 4 = 'faible'; 5 = 'critique'
+        6 = 'en charge'; 7 = 'en charge (haute)'; 8 = 'en charge (faible)'; 9 = 'en charge (critique)'
+        10 = 'indéfini'; 11 = 'partiellement chargée'
+    }
+    $etatTxt = if ($null -ne $b.BatteryStatus -and $etatMap[[int]$b.BatteryStatus]) { $etatMap[[int]$b.BatteryStatus] } else { 'état non communiqué' }
+
+    $lignes.Add("Présence          : batterie détectée")
+    $lignes.Add("Charge actuelle   : $charge")
+    $lignes.Add("État              : $etatTxt")
+
+    $santePct = $null
+    if ($capDesign -gt 0 -and $capReelle -gt 0) {
+        $santePct = [math]::Round((100 * $capReelle / $capDesign))
+        $lignes.Add(("Capacité nominale : {0:N0} mWh" -f $capDesign))
+        $lignes.Add(("Capacité actuelle : {0:N0} mWh (pleine charge)" -f $capReelle))
+        $lignes.Add(("Santé             : {0} % de la capacité d'origine" -f $santePct))
+    } else {
+        $lignes.Add("Capacité nominale / actuelle : non communiquée par le matériel (courant sur certaines machines).")
+    }
+    if ($cycles) { $lignes.Add("Cycles de charge  : $cycles") } else { $lignes.Add("Cycles de charge  : non communiqué par le matériel") }
+    if ($b.DesignVoltage) { $lignes.Add(("Tension nominale  : {0:N2} V" -f ([double]$b.DesignVoltage / 1000))) }
+    $lignes.Add("Source des détails : $sourceRapport")
+    if ($serieBat) { $lignes.Add("Numéro de série batterie : {SERIE:$serieBat}") }
+
+    $cles = @('Reussi')
+    $alertes = @()
+    if ($null -ne $santePct) {
+        if ($santePct -lt 50) {
+            $cles += 'Echec'
+            $alertes += ("Batterie très usée : elle ne tient plus que {0} % de sa capacité d'origine. Gravité : élevée. À faire : prévoir le remplacement de la batterie ou négocier le prix." -f $santePct)
+        } elseif ($santePct -lt 80) {
+            $cles += 'Surveiller'
+            $alertes += ("Batterie usée : elle ne tient plus que {0} % de sa capacité d'origine. Gravité : moyenne. À faire : tester l'autonomie réelle avec le vendeur (débrancher le chargeur 15 minutes)." -f $santePct)
+        }
+    }
+    if ($cycles -and $cycles -gt 1000) {
+        $cles += 'Surveiller'
+        $alertes += ("Nombre de cycles de charge élevé ({0}) : batterie déjà beaucoup utilisée. Gravité : moyenne." -f $cycles)
+    }
+    if ($null -eq $santePct) { $cles += 'Indisponible' }
+
+    $lignes.Add("Conseil : débranchez le chargeur pendant 15 minutes devant le vendeur pour vérifier que la charge baisse normalement (test complémentaire impossible depuis Windows).")
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    $resumeTxt = 'batterie présente'
+    if ($null -ne $santePct) { $resumeTxt = 'batterie présente — santé {0} %' -f $santePct }
+    elseif ($cycles) { $resumeTxt = 'batterie présente — {0} cycles' -f $cycles }
+
+    return (New-Resultat -Nom 'Batterie' -Statut $statut -Resume $resumeTxt -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleGraphique {
+    $gpus = @(Get-CimSafe "SELECT Name, AdapterRAM, VideoProcessor, DriverVersion, DriverDate, Status, CurrentHorizontalResolution, CurrentVerticalResolution, VideoModeDescription FROM Win32_VideoController")
+
+    $vramReg = @{}
+    try {
+        $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        if (Test-Path $base) {
+            Get-ChildItem $base -ErrorAction Stop | ForEach-Object {
+                try {
+                    $p = Get-ItemProperty -Path $_.PSPath -ErrorAction Stop
+                    if ($p.DriverDesc) {
+                        $ms = $null
+                        if ($null -ne $p.'HardwareInformation.qwMemorySize') { $ms = $p.'HardwareInformation.qwMemorySize' }
+                        elseif ($null -ne $p.'HardwareInformation.MemorySize') {
+                            $ms = $p.'HardwareInformation.MemorySize'
+                            if ($ms -is [System.Array]) { $ms = $ms[0] }
+                        }
+                        if ($ms) { $vramReg[$p.DriverDesc] = [double]$ms }
+                    }
+                } catch { }
+            }
+        }
+    } catch {
+        Write-Journal -Source 'Graphique (registre VRAM)' -Message $_.Exception.Message
+    }
+
+    if ($gpus.Count -eq 0) {
+        return (New-Resultat -Nom 'Graphique et écran' -Statut 'Indisponible' -Resume "Aucune carte graphique listée." `
+            -Texte "La liste des cartes graphiques (Win32_VideoController) est vide. Voir le journal de diagnostic." `
+            -Alertes @())
+    }
+
+    $ecransTxt = 'écrans : non identifiables'
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $screens = [System.Windows.Forms.Screen]::AllScreens
+        if ($screens.Count -gt 0) {
+            $desc = New-Object System.Collections.Generic.List[string]
+            $i = 1
+            foreach ($s in $screens) {
+                $principale = ''
+                if ($s.Primary) { $principale = ' (principal)' }
+                $desc.Add(('écran {0} : {1} x {2}{3}' -f $i, $s.Bounds.Width, $s.Bounds.Height, $principale))
+                $i++
+            }
+            $ecransTxt = ($desc -join ' — ')
+        }
+    } catch {
+        Write-Journal -Source 'Graphique (écrans)' -Message $_.Exception.Message
+        $mon = @(Get-CimSafe "SELECT Name, ScreenWidth, ScreenHeight FROM Win32_DesktopMonitor")
+        if ($mon.Count -gt 0) {
+            $ecransTxt = 'écran détecté : {0} x {1} (information WMI moins fiable)' -f $mon[0].ScreenWidth, $mon[0].ScreenHeight
+        }
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    $alertes = @()
+    foreach ($g in $gpus) {
+        $nom = if ($g.Name) { $g.Name.Trim() } else { '(carte non nommée)' }
+        $vramTxt = $null
+        if ($vramReg.ContainsKey($nom) -and $vramReg[$nom] -gt 0) { $vramTxt = Format-Taille $vramReg[$nom] }
+        elseif ($g.AdapterRAM -and [double]$g.AdapterRAM -gt 0) {
+            $vramTxt = Format-Taille $g.AdapterRAM
+            if ([double]$g.AdapterRAM -ge (4GB - 100MB)) { $vramTxt += ' (valeur possiblement plafonnée à 4 Go par Windows pour les cartes de plus de 4 Go)' }
+        }
+        if (-not $vramTxt) { $vramTxt = 'mémoire vidéo non communiquée (courant, pas une panne)' }
+
+        $resTxt = if ($g.VideoModeDescription) { $g.VideoModeDescription }
+                  elseif ($g.CurrentHorizontalResolution -and $g.CurrentVerticalResolution) { '{0} x {1}' -f $g.CurrentHorizontalResolution, $g.CurrentVerticalResolution }
+                  else { 'résolution active non communiquée (normal si aucune session ouverte)' }
+
+        $piloteTxt = if ($g.DriverVersion) { 'pilote {0} (du {1})' -f $g.DriverVersion, (Format-DateFr $g.DriverDate) } else { 'version de pilote non communiquée' }
+
+        $lignes.Add("Carte             : $nom")
+        $lignes.Add("Mémoire vidéo     : $vramTxt")
+        $lignes.Add("Résolution active : $resTxt")
+        $lignes.Add("Pilote            : $piloteTxt")
+        $lignes.Add('')
+
+        if ($g.Status -and $g.Status -ne 'OK') {
+            $cles += 'Surveiller'
+            $alertes += ("La carte graphique « {0} » signale l'état « {1} » au lieu de « OK ». Gravité : moyenne. À faire : vérifier l'affichage (artefacts, coupures) et le gestionnaire de périphériques." -f $nom, $g.Status)
+        } else {
+            $cles += 'Reussi'
+        }
+    }
+    $lignes.Add("Écrans détectés   : $ecransTxt")
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    $resume = ($gpus | ForEach-Object { if ($_.Name) { $_.Name.Trim() } else { 'carte graphique' } }) -join ' + '
+    return (New-Resultat -Nom 'Graphique et écran' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleReseau {
+    $adapters = @()
+    try { $adapters = @(Get-NetAdapter -ErrorAction Stop) } catch { Write-Journal -Source 'Réseau (Get-NetAdapter)' -Message $_.Exception.Message }
+
+    if ($adapters.Count -eq 0) {
+        $anciens = @(Get-CimSafe "SELECT Name, NetConnectionID, Speed, NetConnectionStatus FROM Win32_NetworkAdapter WHERE PhysicalAdapter = TRUE")
+        $statutMap = @{ 0='déconnecté'; 1='connexion en cours'; 2='connecté'; 3='déconnexion en cours'; 4='matériel absent'; 5='désactivé'; 6='dysfonctionnement matériel'; 7='support déconnecté'; 8='authentification'; 9='authentification réussie'; 10="échec d'authentification"; 11='adresse invalide'; 12='identifiants requis' }
+        $adapters = @($anciens | ForEach-Object {
+            $etat = 'état inconnu'
+            if ($null -ne $_.NetConnectionStatus -and $statutMap[[int]$_.NetConnectionStatus]) { $etat = $statutMap[[int]$_.NetConnectionStatus] }
+            [pscustomobject]@{
+                Name                 = $_.Name
+                InterfaceDescription = $_.NetConnectionID
+                Status               = $etat
+                LinkSpeed            = $null
+                PhysicalMediaType    = $null
+                MediaType            = $null
+            }
+        })
+    }
+
+    $bt = @()
+    try { $bt = @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction Stop) } catch {
+        $bt = @(Get-CimSafe "SELECT Name, Status FROM Win32_PnPEntity WHERE Name LIKE '%Bluetooth%'")
+    }
+
+    if ($adapters.Count -eq 0 -and $bt.Count -eq 0) {
+        return (New-Resultat -Nom 'Réseau' -Statut 'Echec' -Resume "Aucun adaptateur réseau détecté." `
+            -Texte "Ni adaptateur Wi-Fi/Ethernet, ni Bluetooth n'ont été détectés. Voir le journal de diagnostic." `
+            -Alertes @("Aucun adaptateur réseau détecté. Gravité : élevée si cela se confirme. À faire : vérifier dans le gestionnaire de périphériques et tester une connexion filaire."))
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    foreach ($a in $adapters) {
+        $typeTxt = 'adaptateur'
+        try {
+            if ($a.PSObject.Properties['PhysicalMediaType'] -and $a.PhysicalMediaType -match '802\.11') { $typeTxt = 'Wi-Fi' }
+        } catch { }
+        try {
+            if ($a.PSObject.Properties['MediaType'] -and $a.MediaType -eq '802.3' -and $typeTxt -eq 'adaptateur') { $typeTxt = 'Ethernet' }
+        } catch { }
+
+        $nom  = if ($a.PSObject.Properties['InterfaceDescription'] -and $a.InterfaceDescription) { $a.InterfaceDescription } else { $a.Name }
+        $etat = if ($a.PSObject.Properties['Status'] -and $a.Status) { [string]$a.Status } else { 'état inconnu' }
+        $etatTxt = switch -Regex ($etat) {
+            '^(Up|connecté)$'                                              { 'connecté' }
+            '^(Disconnected|déconnecté|support déconnecté|Not Present)$'   { 'non connecté au moment du contrôle' }
+            '^(Disabled|désactivé)$'                                       { 'désactivé' }
+            '^(Not Present|matériel absent)$'                              { 'matériel absent' }
+            default                                                        { $etat }
+        }
+        $vitesse = ''
+        try {
+            if ($a.PSObject.Properties['LinkSpeed'] -and $a.LinkSpeed) { $vitesse = " — vitesse : $($a.LinkSpeed)" }
+        } catch { }
+
+        $lignes.Add(('{0} — {1} : {2}{3}' -f $typeTxt, $nom, $etatTxt, $vitesse))
+        if ($etatTxt -eq 'matériel absent') {
+            $cles += 'Surveiller'
+            $alertes += ("L'adaptateur « {0} » est signalé absent. Gravité : moyenne à élevée. À faire : vérifier dans le gestionnaire de périphériques." -f $nom)
+        }
+        $cles += 'Reussi'
+    }
+
+    if ($bt.Count -gt 0) {
+        $noms = @($bt | ForEach-Object { $_.Name } | Select-Object -First 3)
+        $lignes.Add('Bluetooth : présent — {0}' -f ($noms -join ', '))
+    } else {
+        $lignes.Add('Bluetooth : non détecté (peut être absent du matériel ou désactivé dans le BIOS).')
+    }
+
+    $lignes.Add('')
+    $lignes.Add("Remarque : « non connecté » n'est pas une panne : le PC n'est simplement pas branché au réseau au moment du contrôle. Vérifiez devant le vendeur que le Wi-Fi voit les réseaux voisins et qu'un câble Ethernet fonctionne.")
+    $lignes.Add("Cet outil ne tente aucune connexion à Internet.")
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    $resume = '{0} adaptateur(s) réseau' -f $adapters.Count
+    if ($bt.Count -gt 0) { $resume += ', Bluetooth présent' }
+    return (New-Resultat -Nom 'Réseau' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleMaterielDefectueux {
+    $pb = @(Get-CimSafe "SELECT Name, ConfigManagerErrorCode, Status FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0")
+
+    $codes = @{
+        1  = 'configuration incorrecte'
+        10 = 'impossible de démarrer (pilote)'
+        12 = 'ressources système insuffisantes'
+        14 = 'redémarrage requis'
+        18 = 'réinstallation des pilotes requise'
+        19 = 'informations de configuration corrompues'
+        21 = 'problème système (Windows en cours de réparation ?)'
+        22 = "désactivé (par l'utilisateur ou le système)"
+        24 = "échec d'installation du périphérique"
+        28 = 'pilotes non installés'
+        29 = 'désactivé (périphérique non utilisé)'
+        31 = 'ne fonctionne pas correctement'
+        37 = 'échec du pilote'
+        39 = 'pilote corrompu ou manquant'
+        43 = 'périphérique arrêté (problème signalé)'
+    }
+
+    if ($pb.Count -eq 0) {
+        return (New-Resultat -Nom 'Matériel en anomalie' -Statut 'Reussi' -Resume "Aucun périphérique signalé en anomalie par Windows." `
+            -Texte "Windows n'a signalé aucun périphérique en erreur (gestionnaire de périphériques sain au moment du contrôle).`nRemarque : cela ne couvre pas les périphériques que Windows ne voit pas du tout (ex. : webcam désactivée au niveau du BIOS)." `
+            -Alertes @())
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    foreach ($e in $pb) {
+        $code = [int]$e.ConfigManagerErrorCode
+        $signification = if ($codes[$code]) { $codes[$code] } else { 'code {0}' -f $code }
+        $nom = if ($e.Name) { $e.Name } else { '(périphérique non nommé)' }
+        $lignes.Add('— {0} : {1}' -f $nom, $signification)
+        if ($code -in @(10, 28, 31, 37, 39, 43)) { $cles += 'Echec' } else { $cles += 'Surveiller' }
+    }
+
+    $graves = @($pb | Where-Object { [int]$_.ConfigManagerErrorCode -in @(10, 28, 31, 37, 39, 43) })
+    if ($graves.Count -gt 0) {
+        $alertes = @("{0} périphérique(s) ne fonctionne(nt) pas correctement (pilotes ou matériel). Gravité : moyenne à élevée. À faire : identifier les périphériques listés ci-dessus et les tester physiquement devant le vendeur." -f $graves.Count)
+    } else {
+        $alertes = @("{0} périphérique(s) sont signalés en anomalie mineure (souvent désactivés volontairement). Gravité : faible. À faire : demander au vendeur pourquoi ils sont désactivés." -f $pb.Count)
+    }
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    return (New-Resultat -Nom 'Matériel en anomalie' -Statut $statut -Resume ('{0} périphérique(s) signalé(s) en anomalie' -f $pb.Count) -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleJournaux {
+    $depuis30 = (Get-Date).AddDays(-30)
+    $depuis7  = (Get-Date).AddDays(-7)
+
+    $arrets = $null
+    $bsod   = $null
+    $err7   = $null
+
+    try {
+        $arrets = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = @(41, 6008); StartTime = $depuis30 } -ErrorAction Stop)
+    } catch {
+        $msg = $_.Exception.Message
+        if ($msg -match 'aucun événement|No events|NoMatchingEvents') { $arrets = @() }
+        else { Write-Journal -Source 'Journaux (arrêts)' -Message $msg; $arrets = $null }
+    }
+
+    try {
+        $bsod = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; StartTime = $depuis30 } -ErrorAction Stop)
+    } catch {
+        $msg = $_.Exception.Message
+        if ($msg -match 'aucun événement|No events|NoMatchingEvents') { $bsod = @() }
+        else { Write-Journal -Source 'Journaux (BSOD)' -Message $msg; $bsod = $null }
+    }
+
+    try {
+        $err7 = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = @(1, 2); StartTime = $depuis7 } -MaxEvents 500 -ErrorAction Stop)
+    } catch {
+        $msg = $_.Exception.Message
+        if ($msg -match 'aucun événement|No events|NoMatchingEvents') { $err7 = @() }
+        else { Write-Journal -Source 'Journaux (erreurs)' -Message $msg; $err7 = $null }
+    }
+
+    if ($null -eq $arrets -and $null -eq $bsod) {
+        return (New-Resultat -Nom 'Journal système (arrêts inattendus)' -Statut 'Indisponible' -Resume "Journal système non accessible." `
+            -Texte "Le journal d'événements Système n'a pas pu être lu. Voir le journal de diagnostic.`nNormalement lisible sans droits administrateur." `
+            -Alertes @())
+    }
+
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    $alertes = @()
+
+    $nbArrets = if ($null -ne $arrets) { $arrets.Count } else { 0 }
+    $nbBsod   = if ($null -ne $bsod)   { $bsod.Count }   else { 0 }
+
+    if ($null -ne $arrets) {
+        $lignes.Add("Arrêts inattendus (coupure d'alimentation, blocage) sur les 30 DERNIERS JOURS : $nbArrets")
+        $recents = @($arrets | Sort-Object TimeCreated -Descending | Select-Object -First 3)
+        foreach ($e in $recents) {
+            $typeEvt = switch ([int]$e.Id) { 41 { "redémarrage sans arrêt propre" } 6008 { "arrêt inattendu" } default { "événement $($e.Id)" } }
+            $lignes.Add('   — {0} : {1}' -f (Format-DateFr $e.TimeCreated), $typeEvt)
+        }
+        if ($nbArrets -eq 0) { $lignes.Add('   Aucun arrêt inattendu enregistré sur la période.') }
+    } else {
+        $lignes.Add('Arrêts inattendus : lecture impossible (voir journal).')
+    }
+
+    if ($null -ne $bsod) {
+        $lignes.Add("Écrans bleus (BSOD) enregistrés sur les 30 DERNIERS JOURS : $nbBsod")
+        $recentsB = @($bsod | Sort-Object TimeCreated -Descending | Select-Object -First 3)
+        foreach ($e in $recentsB) { $lignes.Add('   — {0} : erreur système grave (BSOD)' -f (Format-DateFr $e.TimeCreated)) }
+        if ($nbBsod -eq 0) { $lignes.Add('   Aucun écran bleu enregistré sur la période.') }
+    } else {
+        $lignes.Add('Écrans bleus : lecture impossible (voir journal).')
+    }
+
+    if ($null -ne $err7) {
+        $lignes.Add("Événements Critique/Erreur dans le journal Système sur les 7 DERNIERS JOURS : $($err7.Count)")
+        $sources = @($err7 | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 5)
+        foreach ($g in $sources) { $lignes.Add('   — {0} : {1} événement(s)' -f $g.Name, $g.Count) }
+        $lignes.Add("Remarque : des erreurs isolées sont normales sur tout PC. Seuls les arrêts inattendus répétés ou les écrans bleus sont de vrais signaux d'alerte.")
+    }
+
+    if ($nbBsod -ge 1) { $cles += 'Surveiller' }
+    if ($nbArrets -ge 3) { $cles += 'Echec' } elseif ($nbArrets -ge 1 -or $nbBsod -ge 1) { $cles += 'Surveiller' } else { $cles += 'Reussi' }
+
+    if ($nbArrets -ge 3) {
+        $alertes += ("{0} arrêts inattendus en 30 jours : le PC peut s'éteindre ou se bloquer tout seul (surchauffe, alimentation, batterie, pilote). Gravité : élevée. À faire : demander au vendeur une démonstration d'utilisation prolongée." -f $nbArrets)
+    } elseif ($nbArrets -ge 1) {
+        $alertes += ("{0} arrêt(s) inattendu(s) en 30 jours : peut venir d'une coupure de courant ou d'un arrêt forcé, mais peut aussi révéler un problème matériel. Gravité : moyenne. À faire : demander au vendeur l'explication et observer une session complète." -f $nbArrets)
+    }
+    if ($nbBsod -ge 1) {
+        $alertes += ("{0} écran(s) bleu(s) en 30 jours : erreur système grave (pilote ou matériel). Gravité : élevée si répété. À faire : demander au vendeur quand ils se sont produits et faire tourner le PC 20 minutes." -f $nbBsod)
+    }
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    $resumeTxt = if ($nbArrets -eq 0 -and $nbBsod -eq 0) { "aucun arrêt inattendu ni écran bleu en 30 jours" }
+                 else { '{0} arrêt(s) inattendu(s), {1} écran(s) bleu(s) en 30 jours' -f $nbArrets, $nbBsod }
+    return (New-Resultat -Nom 'Journal système (arrêts inattendus)' -Statut $statut -Resume $resumeTxt -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-EtatSecu {
+    param([int]$ProductState)
+    $hex = '{0:x6}' -f $ProductState
+    $actif = $hex.Substring(2, 1) -eq '1'
+    $aJour = $hex.Substring(4, 2) -eq '00'
+    $parties = @()
+    $parties += if ($actif) { 'protection activée' } else { 'protection désactivée ou état inconnu' }
+    $parties += if ($aJour) { 'définitions à jour (indicatif)' } else { 'définitions peut-être obsolètes (indicatif)' }
+    return ($parties -join ', ')
+}
+
+function Get-ControleSecurite {
+    $lignes = New-Object System.Collections.Generic.List[string]
+    $cles = @()
+    $alertes = @()
+
+    # --- Secure Boot ---
+    try {
+        $sb = Confirm-SecureBootUEFI -ErrorAction Stop
+        if ($sb) {
+            $lignes.Add('Secure Boot : ACTIVÉ (démarrage sécurisé UEFI actif).')
+            $cles += 'Reussi'
+        } else {
+            $lignes.Add('Secure Boot : DÉSACTIVÉ.')
+            $cles += 'Surveiller'
+            $alertes += "Secure Boot est désactivé : le PC accepte de démarrer sur des systèmes non signés. Gravité : faible à moyenne (peut être un choix légitime, ex. Linux). À faire : demander au vendeur pourquoi, et vérifier que Windows démarre normalement."
+        }
+    } catch {
+        $msg = $_.Exception.Message
+        if ($msg -match 'not supported|non pris|NotSupported|UEFI') {
+            $lignes.Add('Secure Boot : non applicable (PC démarré en mode BIOS hérité ou UEFI sans Secure Boot).')
+            $cles += 'Indisponible'
+        } else {
+            $lignes.Add("Secure Boot : vérification nécessitant des droits administrateur (relancez l'outil en administrateur pour ce point).")
+            $cles += 'DroitsRequis'
+        }
+        Write-Journal -Source 'Sécurité (Secure Boot)' -Message $msg
+    }
+
+    # --- Antivirus / pare-feu (Centre de sécurité) ---
+    try {
+        $av = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntiVirusProduct' -ErrorAction Stop)
+        if ($av.Count -gt 0) {
+            foreach ($a in $av) {
+                $etat = Get-EtatSecu -ProductState ([int]$a.productState)
+                $lignes.Add('Antivirus : {0} — {1}.' -f $a.displayName, $etat)
+            }
+            $cles += 'Reussi'
+        } else {
+            $lignes.Add('Antivirus : aucun produit déclaré dans le Centre de sécurité Windows.')
+            $cles += 'Surveiller'
+            $alertes += "Aucun antivirus déclaré. Gravité : moyenne (Windows Defender devrait s'activer seul si aucun antivirus n'est installé). À faire : ouvrir Sécurité Windows et vérifier la protection en temps réel."
+        }
+    } catch {
+        $lignes.Add('Antivirus : état non vérifiable (voir journal).')
+        $cles += 'Indisponible'
+        Write-Journal -Source 'Sécurité (antivirus)' -Message $_.Exception.Message
+    }
+
+    try {
+        $fw = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'FirewallProduct' -ErrorAction Stop)
+        if ($fw.Count -gt 0) {
+            $lignes.Add('Pare-feu : {0}.' -f (($fw | ForEach-Object { $_.displayName }) -join ', '))
+        } else {
+            $lignes.Add('Pare-feu : aucun produit tiers déclaré (le pare-feu Windows intégré reste généralement actif).')
+        }
+    } catch {
+        Write-Journal -Source 'Sécurité (pare-feu)' -Message $_.Exception.Message
+    }
+
+    # --- Chiffrement BitLocker ---
+    try {
+        $bl = @(Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop)
+        $trouves = @($bl | Where-Object { $_.DriveLetter })
+        if ($trouves.Count -gt 0) {
+            foreach ($v in $trouves) {
+                $prot = switch ([int]$v.ProtectionStatus) {
+                    0 { 'non chiffré' }
+                    1 { 'PROTÉGÉ (chiffré, BitLocker actif)' }
+                    2 { 'chiffrement inconnu' }
+                    default { 'code {0}' -f $v.ProtectionStatus }
+                }
+                $lignes.Add('Chiffrement du disque {0} : {1}.' -f $v.DriveLetter, $prot)
+            }
+        } else {
+            $lignes.Add('Chiffrement : aucun volume géré par BitLocker détecté.')
+        }
+    } catch {
+        $lignes.Add("Chiffrement (BitLocker) : vérification nécessitant des droits administrateur (relancez l'outil en administrateur pour ce point).")
+        $cles += 'DroitsRequis'
+        Write-Journal -Source 'Sécurité (BitLocker)' -Message $_.Exception.Message
+    }
+
+    $lignes.Add('')
+    $lignes.Add("Verrouillages NON vérifiables depuis Windows : mot de passe BIOS/UEFI, compte Microsoft de l'ancien propriétaire, verrou antivol ou gestion d'entreprise (MDM).")
+    $lignes.Add("À faire avec le vendeur : redémarrer complètement le PC pour vérifier qu'aucun mot de passe BIOS n'est demandé, et se faire retirer tout compte lié à l'ancien propriétaire.")
+
+    $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
+    if ($cles.Count -eq 0) { $statut = 'Indisponible' }
+    return (New-Resultat -Nom 'Sécurité et verrouillages' -Statut $statut -Resume 'Secure Boot, antivirus, chiffrement et limites de vérification' -Texte ($lignes -join "`n") -Alertes $alertes)
+}
+
+function Get-ControleChecklist {
+    $lignes = @(
+        "Cette partie ne peut pas être automatisée : elle se fait à la main, devant le vendeur."
+        "Cochez chaque point dans le rapport imprimé (ou la version HTML)."
+        ""
+        $(foreach ($c in $script:ChecklistPhysique) { "  [ ]  {0}`n       {1}" -f $c.Zone, $c.Points })
+    )
+    return (New-Resultat -Nom 'Inspection physique (à faire à la main)' -Statut 'Indisponible' -Resume 'Liste de contrôle à effectuer manuellement' -Texte ($lignes -join "`n") -Alertes @())
+}
+
+# ---------------------------------------------------------------- rapports ---
+function Get-ResumeGlobal {
+    param($Resultats)
+    $n = @{ Reussi = 0; Surveiller = 0; Echec = 0; Indisponible = 0; DroitsRequis = 0 }
+    foreach ($r in $Resultats) { $n[$r.Statut]++ }
+
+    $verdict = ''
+    if ($n.Echec -gt 0) {
+        $verdict = "Au moins un contrôle est en ÉCHEC : examinez les alertes ci-dessous avant de décider de l'achat."
+    } elseif ($n.Surveiller -gt 0) {
+        $verdict = "Aucun échec, mais des points demandent une vérification complémentaire (voir les alertes)."
+    } else {
+        $verdict = "Aucun problème détecté automatiquement. Complétez impérativement avec l'inspection physique (liste de contrôle)."
+    }
+    $verdict += " Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne. Cet outil est informatif : il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut."
+
+    [pscustomobject]@{
+        Reussi = $n.Reussi; Surveiller = $n.Surveiller; Echec = $n.Echec
+        Indisponible = $n.Indisponible; DroitsRequis = $n.DroitsRequis
+        Verdict = $verdict
+    }
+}
+
+function ConvertTo-RapportTexte {
+    param($Resultats, [string]$ResumeMachine)
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('===============================================================')
+    [void]$sb.AppendLine("  VerifPC v$($script:VersionOutil) — Rapport de contrôle avant achat")
+    [void]$sb.AppendLine('===============================================================')
+    [void]$sb.AppendLine("Date du contrôle : $(Get-Date -Format 'dd/MM/yyyy HH:mm')")
+    [void]$sb.AppendLine("Machine          : $ResumeMachine")
+    [void]$sb.AppendLine()
+
+    $r = Get-ResumeGlobal -Resultats $Resultats
+    [void]$sb.AppendLine('RÉSUMÉ GLOBAL')
+    [void]$sb.AppendLine("  Réussis : $($r.Reussi)   À surveiller : $($r.Surveiller)   Échecs : $($r.Echec)   Indisponibles : $($r.Indisponible)   Droits requis : $($r.DroitsRequis)")
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine($r.Verdict)
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('---------------------------------------------------------------')
+    [void]$sb.AppendLine()
+
+    foreach ($res in $Resultats) {
+        [void]$sb.AppendLine("[$(Get-LigneStatut $res.Statut)] $($res.Nom)")
+        [void]$sb.AppendLine("  $($res.Resume)")
+        [void]$sb.AppendLine()
+        if ($res.Alertes.Count -gt 0) {
+            foreach ($a in $res.Alertes) {
+                [void]$sb.AppendLine("  ! ALERTE : $(Expand-Texte $a)")
+            }
+            [void]$sb.AppendLine()
+        }
+        foreach ($l in ((Expand-Texte $res.Texte) -split "`n")) {
+            [void]$sb.AppendLine("  $l".TrimEnd())
+        }
+        [void]$sb.AppendLine()
+    }
+
+    [void]$sb.AppendLine('===============================================================')
+    [void]$sb.AppendLine('  INSPECTION PHYSIQUE — À FAIRE À LA MAIN')
+    [void]$sb.AppendLine('===============================================================')
+    foreach ($c in $script:ChecklistPhysique) {
+        [void]$sb.AppendLine("  [ ]  $($c.Zone)")
+        [void]$sb.AppendLine("       $($c.Points)")
+    }
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('---------------------------------------------------------------')
+    [void]$sb.AppendLine("NOTE : ce rapport est indicatif. Il reflète uniquement ce que")
+    [void]$sb.AppendLine("Windows et les pilotes de cette machine ont permis de lire à")
+    [void]$sb.AppendLine("la date indiquée. Il ne certifie pas l'état de la machine et ne")
+    [void]$sb.AppendLine("garantit pas l'absence de défaut.")
+    if ($script:MasquerSeries) {
+        [void]$sb.AppendLine('Numéros de série masqués à la demande.')
+    }
+    [void]$sb.AppendLine("Rapport généré par VerifPC v$($script:VersionOutil) — outil local, sans accès Internet.")
+
+    return $sb.ToString()
+}
+
+function ConvertTo-RapportHtml {
+    param($Resultats, [string]$ResumeMachine)
+    $r = Get-ResumeGlobal -Resultats $Resultats
+    $sb = New-Object System.Text.StringBuilder
+
+    [void]$sb.AppendLine('<!DOCTYPE html>')
+    [void]$sb.AppendLine('<html lang="fr">')
+    [void]$sb.AppendLine('<head><meta charset="utf-8"><title>Rapport VerifPC</title>')
+    [void]$sb.AppendLine('<style>')
+    [void]$sb.AppendLine('body{font-family:"Segoe UI",Arial,sans-serif;margin:24px;color:#222;max-width:900px}')
+    [void]$sb.AppendLine('h1{font-size:22px} h2{font-size:17px;border-bottom:2px solid #ddd;padding-bottom:4px;margin-top:28px}')
+    [void]$sb.AppendLine('.carte{border:1px solid #ddd;border-radius:8px;padding:12px 16px;margin:10px 0}')
+    [void]$sb.AppendLine('.resume{font-weight:600;margin-bottom:6px}')
+    [void]$sb.AppendLine('.alerte{background:#FFF3E0;border-left:4px solid #E65100;padding:8px 10px;margin:6px 0;border-radius:4px}')
+    [void]$sb.AppendLine('.alerte-echec{background:#FDECEA;border-left:4px solid #B00020}')
+    [void]$sb.AppendLine('pre{background:#FAFAFA;border:1px solid #eee;border-radius:6px;padding:10px;white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px}')
+    [void]$sb.AppendLine('.badge{display:inline-block;padding:2px 10px;border-radius:10px;color:#fff;font-size:12px;font-weight:600}')
+    [void]$sb.AppendLine('table.checklist{border-collapse:collapse;width:100%}')
+    [void]$sb.AppendLine('table.checklist td,table.checklist th{border:1px solid #ccc;padding:6px 10px;text-align:left;vertical-align:top}')
+    [void]$sb.AppendLine('.footer{margin-top:30px;font-size:12px;color:#555;border-top:1px solid #ccc;padding-top:10px}')
+    [void]$sb.AppendLine('@media print{.noprint{display:none}}')
+    [void]$sb.AppendLine('</style></head><body>')
+
+    [void]$sb.AppendLine("<h1>VerifPC v$($script:VersionOutil) — Rapport de contrôle avant achat</h1>")
+    [void]$sb.AppendLine("<p><b>Date du contrôle :</b> $(Get-Date -Format 'dd/MM/yyyy HH:mm') &nbsp; <b>Machine :</b> $(ConvertTo-HtmlTexte $ResumeMachine)</p>")
+
+    [void]$sb.AppendLine('<h2>Résumé global</h2>')
+    [void]$sb.AppendLine("<p>Réussis : $($r.Reussi) &nbsp;|&nbsp; À surveiller : $($r.Surveiller) &nbsp;|&nbsp; Échecs : $($r.Echec) &nbsp;|&nbsp; Indisponibles : $($r.Indisponible) &nbsp;|&nbsp; Droits requis : $($r.DroitsRequis)</p>")
+    [void]$sb.AppendLine("<p><b>$(ConvertTo-HtmlTexte $r.Verdict)</b></p>")
+
+    [void]$sb.AppendLine('<h2>Détail des contrôles</h2>')
+    foreach ($res in $Resultats) {
+        $couleur = $script:StatutCouleurs[$res.Statut]
+        $ligne = Get-LigneStatut $res.Statut
+        [void]$sb.AppendLine('<div class="carte">')
+        [void]$sb.AppendLine('<p class="resume"><span class="badge" style="background:' + $couleur + '">' + (ConvertTo-HtmlTexte $ligne) + '</span> &nbsp;' + (ConvertTo-HtmlTexte $res.Nom) + '</p>')
+        [void]$sb.AppendLine('<p>' + (ConvertTo-HtmlTexte $res.Resume) + '</p>')
+        foreach ($a in $res.Alertes) {
+            $classeAlerte = if ($res.Statut -eq 'Echec') { 'alerte alerte-echec' } else { 'alerte' }
+            [void]$sb.AppendLine('<div class="' + $classeAlerte + '"><b>Alerte :</b> ' + (ConvertTo-HtmlTexte (Expand-Texte $a)) + '</div>')
+        }
+        [void]$sb.AppendLine('<pre>' + (ConvertTo-HtmlTexte (Expand-Texte $res.Texte)) + '</pre>')
+        [void]$sb.AppendLine('</div>')
+    }
+
+    [void]$sb.AppendLine('<h2>Inspection physique — à faire à la main</h2>')
+    [void]$sb.AppendLine('<p class="noprint">Imprimez cette page et cochez chaque case au stylo.</p>')
+    [void]$sb.AppendLine('<table class="checklist"><tr><th style="width:60px">Fait</th><th>Zone</th><th>À vérifier</th></tr>')
+    foreach ($c in $script:ChecklistPhysique) {
+        [void]$sb.AppendLine('<tr><td>&nbsp;</td><td><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '</td></tr>')
+    }
+    [void]$sb.AppendLine('</table>')
+
+    [void]$sb.AppendLine('<div class="footer">')
+    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut.</p>")
+    if ($script:MasquerSeries) { [void]$sb.AppendLine('<p>Numéros de série masqués à la demande.</p>') }
+    [void]$sb.AppendLine("<p>Rapport généré par VerifPC v$($script:VersionOutil) — outil local, sans accès Internet.</p>")
+    [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('</body></html>')
+
+    return $sb.ToString()
+}
+
+function Save-FichierRapport {
+    param([string]$Type, [string]$Contenu)
+    try {
+        $filtre = if ($Type -eq 'HTML') { 'Rapport HTML (*.html)|*.html' } else { 'Rapport texte (*.txt)|*.txt' }
+        $extension = if ($Type -eq 'HTML') { 'html' } else { 'txt' }
+
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Title = "Enregistrer le rapport $Type"
+        $dlg.Filter = $filtre
+        $dlg.DefaultExt = $extension
+        $baseNom = 'VerifPC_rapport'
+        if ($script:ResumeMachine) { $baseNom = 'VerifPC_' + (Get-NomFichierSur ($script:ResumeMachine -replace '\(.*\)', '')) }
+        $dlg.FileName = ('{0}_{1}.{2}' -f ($baseNom -replace '_+', '_'), (Get-Date -Format 'yyyyMMdd_HHmm'), $extension)
+        try {
+            $dirScript = Split-Path -Parent $script:CheminScript
+            if ($dirScript -and (Test-Path $dirScript)) { $dlg.InitialDirectory = $dirScript }
+        } catch { }
+
+        if ($dlg.ShowDialog()) {
+            Set-Content -LiteralPath $dlg.FileName -Value $Contenu -Encoding UTF8
+            [System.Windows.MessageBox]::Show("Rapport enregistré dans :`n$($dlg.FileName)", 'VerifPC — rapport enregistré', 'OK', 'Information') | Out-Null
+        }
+    } catch {
+        [System.Windows.MessageBox]::Show("Impossible d'enregistrer le rapport :`n$($_.Exception.Message)", 'VerifPC — erreur', 'OK', 'Warning') | Out-Null
+    }
+}
+
+function Save-RapportBatterieDetaille {
+    try {
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Title = 'Enregistrer le rapport batterie détaillé (généré par Windows)'
+        $dlg.Filter = 'Rapport batterie HTML (*.html)|*.html'
+        $dlg.DefaultExt = 'html'
+        $dlg.FileName = 'RapportBatterie_{0}.html' -f (Get-Date -Format 'yyyyMMdd_HHmm')
+        try {
+            $dirScript = Split-Path -Parent $script:CheminScript
+            if ($dirScript -and (Test-Path $dirScript)) { $dlg.InitialDirectory = $dirScript }
+        } catch { }
+
+        if ($dlg.ShowDialog()) {
+            $sortie = & powercfg.exe /batteryreport /OUTPUT "$($dlg.FileName)" 2>&1
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $dlg.FileName)) {
+                [System.Windows.MessageBox]::Show("Rapport batterie détaillé enregistré dans :`n$($dlg.FileName)`n`nOuvrez-le avec un navigateur web (il vient de Windows lui-même).", 'VerifPC — rapport batterie', 'OK', 'Information') | Out-Null
+            } else {
+                [System.Windows.MessageBox]::Show("Windows (powercfg) n'a pas pu générer le rapport batterie.`nCode : $LASTEXITCODE`n$sortie`n`nCe rapport nécessite une batterie détectée par Windows.", 'VerifPC — rapport batterie', 'OK', 'Warning') | Out-Null
+            }
+        }
+    } catch {
+        [System.Windows.MessageBox]::Show("Impossible de générer le rapport batterie :`n$($_.Exception.Message)", 'VerifPC — erreur', 'OK', 'Warning') | Out-Null
+    }
+}
+
+function Show-FenetreTexte {
+    param([string]$Titre, [string]$Contenu, [bool]$AvecEnregistrement, [string]$NomFichierSuggest)
+    try {
+        $titreEchappe = [System.Security.SecurityElement]::Escape($Titre)
+        $xamlTxt = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="$titreEchappe" Height="560" Width="780" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
+  <Grid Margin="12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <TextBox x:Name="Zone" Grid.Row="0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12.5"/>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+      <Button x:Name="BoutonEnreg" Content="Enregistrer…" Width="130" Height="28" Margin="0,0,8,0"/>
+      <Button x:Name="BoutonFermer" Content="Fermer" Width="90" Height="28"/>
+    </StackPanel>
+  </Grid>
+</Window>
+"@
+        [xml]$x = $xamlTxt
+        $fen = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
+        $zone = $fen.FindName('Zone')
+        $zone.Text = $Contenu
+        $btnEnreg = $fen.FindName('BoutonEnreg')
+        $btnFermer = $fen.FindName('BoutonFermer')
+        if (-not $AvecEnregistrement) { $btnEnreg.Visibility = 'Collapsed' }
+
+        $btnEnreg.Add_Click({
+            try {
+                $dlg = New-Object Microsoft.Win32.SaveFileDialog
+                $dlg.Filter = 'Texte (*.txt)|*.txt'
+                $dlg.FileName = $NomFichierSuggest
+                if ($dlg.ShowDialog()) { Set-Content -LiteralPath $dlg.FileName -Value $zone.Text -Encoding UTF8 }
+            } catch {
+                Write-Journal -Source 'Interface (enregistrement)' -Message $_.Exception.Message
+            }
+        })
+        $btnFermer.Add_Click({ $fen.Close() })
+
+        $fen.ShowDialog() | Out-Null
+    } catch {
+        Write-Journal -Source 'Interface (fenêtre secondaire)' -Message $_.Exception.Message
+    }
+}
+
+# ------------------------------------------------------------------ auto-test
+function Invoke-AutoTest {
+    $res = @(
+        (New-Resultat -Nom 'Informations système' -Statut 'Reussi' -Resume 'Windows 11 Famille — Exemple Corp ExempleBook 14' `
+            -Texte (@(
+                "Édition            : Windows 11 Famille"
+                "Version            : 23H2 (build 10.0.22631.3593)"
+                "Fabricant          : Exemple Corp"
+                "Modèle             : ExempleBook 14"
+                "Type               : Portable (ordinateur avec batterie)"
+                "Numéro de série    : {SERIE:EX12345678}"
+                "Dernier démarrage  : 12/05/2025 08:12 (allumé depuis 0 j 2 h 5 min)"
+                "Activation         : Windows est activé (licence opérationnelle)."
+            ) -join "`n") `
+            -Alertes @()),
+        (New-Resultat -Nom 'Processeur' -Statut 'Reussi' -Resume 'Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz' `
+            -Texte "Modèle             : Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz`nCœurs              : 4 — threads : 8`nFréquence          : 1,8 GHz (fréquence maximale)`nTempérature : non exposée par ce matériel (très courant, pas une panne)." `
+            -Alertes @()),
+        (New-Resultat -Nom 'Batterie' -Statut 'Surveiller' -Resume 'batterie présente — santé 72 %' `
+            -Texte "Présence          : batterie détectée`nCharge actuelle   : 88 % au moment du contrôle`nCapacité nominale : 41600 mWh`nCapacité actuelle : 29952 mWh (pleine charge)`nSanté             : 72 % de la capacité d'origine`nCycles de charge  : 612" `
+            -Alertes @("Batterie usée : elle ne tient plus que 72 % de sa capacité d'origine. Gravité : moyenne. À faire : tester l'autonomie réelle avec le vendeur (débrancher le chargeur 15 minutes).")),
+        (New-Resultat -Nom 'Stockage' -Statut 'Reussi' -Resume '1 disque(s) : SSD' `
+            -Texte "Disque 0 : SAMSUNG MZVLB512HAJQ-000L7 — 476,94 Go — SSD NVMe`n   Interface : NVMe — numéro de série : {SERIE:S3XNX0AB123456}`n   Santé     : sain selon Windows`n   Volume C: — NTFS — 205 Go libres sur 477 Go (43 %)" `
+            -Alertes @()),
+        (New-Resultat -Nom 'Journal système (arrêts inattendus)' -Statut 'Reussi' -Resume 'aucun arrêt inattendu ni écran bleu en 30 jours' `
+            -Texte "Arrêts inattendus (coupure d'alimentation, blocage) sur les 30 DERNIERS JOURS : 0`n   Aucun arrêt inattendu enregistré sur la période.`nÉcrans bleus (BSOD) enregistrés sur les 30 DERNIERS JOURS : 0`n   Aucun écran bleu enregistré sur la période." `
+            -Alertes @()),
+        (New-Resultat -Nom 'Sécurité et verrouillages' -Statut 'DroitsRequis' -Resume 'Secure Boot, antivirus, chiffrement et limites de vérification' `
+            -Texte "Secure Boot : vérification nécessitant des droits administrateur.`nAntivirus : Windows Defender — protection activée, définitions à jour (indicatif).`nChiffrement (BitLocker) : vérification nécessitant des droits administrateur." `
+            -Alertes @())
+    )
+
+    $machineTxt = 'Exemple Corp ExempleBook 14 (portable)'
+    $txt = ConvertTo-RapportTexte -Resultats $res -ResumeMachine $machineTxt
+    $html = ConvertTo-RapportHtml -Resultats $res -ResumeMachine $machineTxt
+    $dossier = if ($RapportChemin) { Split-Path -Parent $RapportChemin } else { (Get-Location).Path }
+    if (-not $dossier) { $dossier = (Get-Location).Path }
+    $cheminTxt = Join-Path $dossier 'VerifPC_rapport_exemple.txt'
+    $cheminHtml = Join-Path $dossier 'VerifPC_rapport_exemple.html'
+    Set-Content -LiteralPath $cheminTxt -Value $txt -Encoding UTF8
+    Set-Content -LiteralPath $cheminHtml -Value $html -Encoding UTF8
+    Write-Output "AutoTest OK — rapport d'exemple (numéros masqués) :"
+    Write-Output "  TXT  : $cheminTxt"
+    Write-Output "  HTML : $cheminHtml"
+    $script:MasquerSeries = $false
+    $txtVisible = ConvertTo-RapportTexte -Resultats $res -ResumeMachine $machineTxt
+    $cheminTxt2 = Join-Path $dossier 'VerifPC_rapport_exemple_series_visibles.txt'
+    Set-Content -LiteralPath $cheminTxt2 -Value $txtVisible -Encoding UTF8
+    Write-Output "  TXT (numéros visibles) : $cheminTxt2"
+}
+
+# -------------------------------------------------------------- orchestration
+function Invoke-Controles {
+    param($AfficherProgression)
+    $definitions = @(
+        @{ Nom = 'Informations système';                    Fonction = { Get-ControleSysteme } }
+        @{ Nom = 'Processeur';                              Fonction = { Get-ControleProcesseur } }
+        @{ Nom = 'Mémoire vive (RAM)';                      Fonction = { Get-ControleMemoire } }
+        @{ Nom = 'Stockage';                                Fonction = { Get-ControleStockage } }
+        @{ Nom = 'Batterie';                                Fonction = { Get-ControleBatterie } }
+        @{ Nom = 'Graphique et écran';                      Fonction = { Get-ControleGraphique } }
+        @{ Nom = 'Réseau';                                  Fonction = { Get-ControleReseau } }
+        @{ Nom = 'Matériel en anomalie';                    Fonction = { Get-ControleMaterielDefectueux } }
+        @{ Nom = 'Journal système (arrêts inattendus)';     Fonction = { Get-ControleJournaux } }
+        @{ Nom = 'Sécurité et verrouillages';               Fonction = { Get-ControleSecurite } }
+        @{ Nom = 'Inspection physique (à faire à la main)'; Fonction = { Get-ControleChecklist } }
+    )
+
+    $resultats = New-Object System.Collections.Generic.List[object]
+    $total = $definitions.Count
+    $i = 0
+    foreach ($def in $definitions) {
+        $i++
+        & $AfficherProgression -Texte ("Contrôle {0}/{1} : {2}…" -f $i, $total, $def.Nom) -Pourcentage ([math]::Round((100 * ($i - 1) / $total)))
+        try {
+            $res = & $def.Fonction
+            if ($null -eq $res) { throw "Le contrôle n'a renvoyé aucun résultat." }
+        } catch {
+            Write-Journal -Source $def.Nom -Message $_.Exception.Message
+            $res = New-Resultat -Nom $def.Nom -Statut 'Indisponible' -Resume 'Contrôle interrompu par une erreur technique (voir journal).' `
+                -Texte ("Le contrôle n'a pas pu s'exécuter complètement.`nErreur : " + $_.Exception.Message) -Alertes @()
+        }
+        $resultats.Add($res)
+    }
+    & $AfficherProgression -Texte 'Contrôles terminés.' -Pourcentage 100
+    return $resultats
+}
+
+function Start-Interface {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms -ErrorAction SilentlyContinue
+
+    $xamlSource = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VérifPC — Contrôle d'un PC avant achat" Height="700" Width="940"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#FBFBFB">
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0">
+      <TextBlock Text="VérifPC — contrôle de l'état général du PC avant achat" FontSize="18" FontWeight="Bold" Foreground="#1A237E"/>
+      <TextBlock x:Name="TexteMachine" Text="Analyse en cours…" Margin="0,2,0,0" Foreground="#444444"/>
+    </StackPanel>
+
+    <StackPanel Grid.Row="1" Margin="0,10,0,8">
+      <ProgressBar x:Name="Progression" Height="14" Minimum="0" Maximum="100" Value="0"/>
+      <TextBlock x:Name="TexteProgression" Text="Préparation…" Margin="0,5,0,0"/>
+    </StackPanel>
+
+    <Grid Grid.Row="2">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="2*"/>
+        <RowDefinition Height="3*"/>
+      </Grid.RowDefinitions>
+      <TextBlock Text="Résultats des contrôles (cliquer sur une ligne pour voir le détail) :" FontWeight="SemiBold"/>
+      <TextBlock Grid.Row="1" Text="✔ Réussi    ⚠ À surveiller    ✖ Échec    ○ Indisponible (Windows ne fournit pas l'information — ce n'est pas une panne)    ▲ Contrôle nécessitant les droits administrateur"
+                 FontSize="11.5" Foreground="#666666" Margin="0,4,0,6" TextWrapping="Wrap"/>
+      <ListView x:Name="ListeResultats" Grid.Row="2" Margin="0,0,0,10" SelectionMode="Single">
+        <ListView.ItemContainerStyle>
+          <Style TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="4,3"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Cle}" Value="Reussi">
+                <Setter Property="Foreground" Value="#1B5E20"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Cle}" Value="Surveiller">
+                <Setter Property="Foreground" Value="#B45309"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Cle}" Value="Echec">
+                <Setter Property="Foreground" Value="#B00020"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Cle}" Value="Indisponible">
+                <Setter Property="Foreground" Value="#616161"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Cle}" Value="DroitsRequis">
+                <Setter Property="Foreground" Value="#6A1B9A"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </ListView.ItemContainerStyle>
+        <ListView.View>
+          <GridView>
+            <GridViewColumn Header="Statut" Width="125" DisplayMemberBinding="{Binding StatutAffiche}"/>
+            <GridViewColumn Header="Contrôle" Width="215" DisplayMemberBinding="{Binding Nom}"/>
+            <GridViewColumn Header="Résultat" Width="540" DisplayMemberBinding="{Binding Resume}"/>
+          </GridView>
+        </ListView.View>
+      </ListView>
+      <TextBox x:Name="ZoneDetail" Grid.Row="3" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+               FontFamily="Consolas" FontSize="12.5" Background="#FFFFFF" BorderBrush="#CCCCCC"/>
+    </Grid>
+
+    <CheckBox x:Name="CaseMasquer" Grid.Row="3" Content="Masquer les numéros de série dans les rapports (recommandé)" IsChecked="True" Margin="0,6,0,8"/>
+
+    <WrapPanel Grid.Row="4">
+      <Button x:Name="BoutonTxt" Content="Enregistrer le rapport TXT" Width="195" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonHtml" Content="Enregistrer le rapport HTML" Width="195" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonBatterie" Content="Rapport batterie détaillé" Width="175" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonChecklist" Content="Inspection physique" Width="140" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonJournal" Content="Journal de diagnostic" Width="155" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonAdmin" Content="Relancer en administrateur" Width="180" Height="32" Margin="0,0,8,4"/>
+    </WrapPanel>
+  </Grid>
+</Window>
+'@
+
+    [xml]$xaml = $xamlSource
+    $script:Fenetre = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+
+    $script:TexteMachine     = $script:Fenetre.FindName('TexteMachine')
+    $script:Progression      = $script:Fenetre.FindName('Progression')
+    $script:TexteProgression = $script:Fenetre.FindName('TexteProgression')
+    $script:ListeResultats   = $script:Fenetre.FindName('ListeResultats')
+    $script:ZoneDetail       = $script:Fenetre.FindName('ZoneDetail')
+    $script:CaseMasquer      = $script:Fenetre.FindName('CaseMasquer')
+    $script:BoutonTxt        = $script:Fenetre.FindName('BoutonTxt')
+    $script:BoutonHtml       = $script:Fenetre.FindName('BoutonHtml')
+    $script:BoutonBatterie   = $script:Fenetre.FindName('BoutonBatterie')
+    $script:BoutonChecklist  = $script:Fenetre.FindName('BoutonChecklist')
+    $script:BoutonJournal    = $script:Fenetre.FindName('BoutonJournal')
+    $script:BoutonAdmin      = $script:Fenetre.FindName('BoutonAdmin')
+
+    $script:CollectionResultats = New-Object System.Collections.ObjectModel.ObservableCollection[object]
+    $script:ListeResultats.ItemsSource = $script:CollectionResultats
+    $script:TexteAfficheRaw = ''
+
+    $script:ListeResultats.Add_SelectionChanged({
+        param($sender, $e)
+        try {
+            $it = $sender.SelectedItem
+            if ($it -and $it.PSObject.Properties['Texte']) {
+                $script:TexteAfficheRaw = [string]$it.Texte
+                $script:ZoneDetail.Text = Expand-Texte $script:TexteAfficheRaw
+            }
+        } catch {
+            Write-Journal -Source 'Interface (sélection)' -Message $_.Exception.Message
+        }
+    })
+
+    $script:CaseMasquer.Add_Checked({
+        $script:MasquerSeries = $true
+        $script:ZoneDetail.Text = Expand-Texte $script:TexteAfficheRaw
+    })
+    $script:CaseMasquer.Add_Unchecked({
+        $script:MasquerSeries = $false
+        $script:ZoneDetail.Text = Expand-Texte $script:TexteAfficheRaw
+    })
+
+    $script:BoutonTxt.Add_Click({
+        try { Save-FichierRapport -Type 'TXT' -Contenu (ConvertTo-RapportTexte -Resultats $script:ResultatsFinaux -ResumeMachine $script:ResumeMachine) }
+        catch { [System.Windows.MessageBox]::Show($_.Exception.Message, 'VerifPC — erreur', 'OK', 'Warning') | Out-Null }
+    })
+    $script:BoutonHtml.Add_Click({
+        try { Save-FichierRapport -Type 'HTML' -Contenu (ConvertTo-RapportHtml -Resultats $script:ResultatsFinaux -ResumeMachine $script:ResumeMachine) }
+        catch { [System.Windows.MessageBox]::Show($_.Exception.Message, 'VerifPC — erreur', 'OK', 'Warning') | Out-Null }
+    })
+    $script:BoutonBatterie.Add_Click({ Save-RapportBatterieDetaille })
+    $script:BoutonChecklist.Add_Click({
+        $txt = (@(
+            "INSPECTION PHYSIQUE — À FAIRE À LA MAIN (devant le vendeur)"
+            ""
+            $(foreach ($c in $script:ChecklistPhysique) { "  [ ]  {0}`n       {1}" -f $c.Zone, $c.Points })
+        ) -join "`n")
+        Show-FenetreTexte -Titre 'VerifPC — Inspection physique' -Contenu $txt -AvecEnregistrement $true -NomFichierSuggest ('Checklist_physique_{0}.txt' -f (Get-Date -Format 'yyyyMMdd'))
+    })
+    $script:BoutonJournal.Add_Click({
+        $contenu = if ($script:Journal.Count -gt 0) { ($script:Journal -join "`r`n") } else { 'Aucune erreur enregistrée pendant le contrôle.' }
+        Show-FenetreTexte -Titre 'VerifPC — Journal de diagnostic' -Contenu $contenu -AvecEnregistrement $true -NomFichierSuggest ('Journal_diagnostic_{0}.txt' -f (Get-Date -Format 'yyyyMMdd_HHmm'))
+    })
+    $script:BoutonAdmin.Add_Click({
+        try {
+            $chemin = $script:CheminScript
+            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', "`"$chemin`"") -Verb RunAs
+        } catch {
+            [System.Windows.MessageBox]::Show("Relance en administrateur annulée ou impossible.`n$($_.Exception.Message)", 'VerifPC', 'OK', 'Information') | Out-Null
+        }
+    })
+
+    return $script:Fenetre
+}
+
+# ------------------------------------------------------------------- exécution
+try {
+    $host.UI.RawUI.WindowTitle = "VerifPC — Contrôle d'un PC avant achat"
+
+    if ($AutoTest) {
+        Invoke-AutoTest
+        exit 0
+    }
+
+    if ($SansInterface) {
+        $resultats = Invoke-Controles -AfficherProgression {
+            param($Texte, $Pourcentage)
+            Write-Host $Texte
+        }
+        $resumeMachine = if ($script:ResumeMachine) { $script:ResumeMachine } else { $env:COMPUTERNAME }
+        $rapportTxt = ConvertTo-RapportTexte -Resultats $resultats -ResumeMachine $resumeMachine
+        Write-Output ''
+        Write-Output $rapportTxt
+        if ($RapportChemin) {
+            Set-Content -LiteralPath $RapportChemin -Value $rapportTxt -Encoding UTF8
+            Write-Output "Rapport enregistré dans : $RapportChemin"
+        }
+        exit 0
+    }
+
+    # ----- interface graphique -----
+    $null = Start-Interface
+    $script:Fenetre.Show()
+    $script:Progression.IsIndeterminate = $true
+
+    $afficher = {
+        param($Texte, $Pourcentage)
+        try {
+            $script:Progression.IsIndeterminate = $false
+            $script:TexteProgression.Text = $Texte
+            $script:Progression.Value = [double]$Pourcentage
+            $script:Fenetre.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+        } catch { }
+    }
+
+    $script:ResultatsFinaux = @(Invoke-Controles -AfficherProgression $afficher)
+
+    $script:CollectionResultats.Clear()
+    foreach ($res in $script:ResultatsFinaux) {
+        $script:CollectionResultats.Add([pscustomobject]@{
+            Cle           = $res.Statut
+            StatutAffiche = Get-LigneStatut $res.Statut
+            Nom           = $res.Nom
+            Resume        = $res.Resume
+            Texte         = $res.Texte
+        })
+    }
+
+    if (-not $script:ResumeMachine) { $script:ResumeMachine = $env:COMPUTERNAME }
+    $script:TexteMachine.Text = "Machine contrôlée : $($script:ResumeMachine)"
+
+    $resumeGlobal = Get-ResumeGlobal -Resultats $script:ResultatsFinaux
+    $script:TexteProgression.Text = "Contrôles terminés — Réussis : $($resumeGlobal.Reussi) · À surveiller : $($resumeGlobal.Surveiller) · Échecs : $($resumeGlobal.Echec) · Indisponibles : $($resumeGlobal.Indisponible) · Droits requis : $($resumeGlobal.DroitsRequis)"
+    $script:Progression.IsIndeterminate = $false
+    $script:Progression.Value = 100
+
+    $script:TexteAfficheRaw = @(
+        "RÉSUMÉ GLOBAL"
+        ""
+        $resumeGlobal.Verdict
+        ""
+        "Statuts : ✔ Réussi   ⚠ À surveiller   ✖ Échec   ○ Indisponible (Windows ne fournit pas l'information — ce n'est pas une panne)   ▲ Droits administrateur requis."
+        ""
+        "Cliquez sur une ligne de la liste pour afficher le détail du contrôle."
+        "Utilisez les boutons du bas pour enregistrer un rapport TXT ou HTML, générer le rapport batterie détaillé, afficher la liste d'inspection physique ou le journal de diagnostic."
+    ) -join "`n"
+    $script:ZoneDetail.Text = Expand-Texte $script:TexteAfficheRaw
+
+    $null = $script:Fenetre.ShowDialog()
+    exit 0
+
+} catch {
+    $err = $_.Exception.Message
+    $trace = $_.ScriptStackTrace
+    Write-Journal -Source 'Erreur générale' -Message $err
+    $message = "Une erreur inattendue s'est produite.`n`nDétail : $err`n`n$trace`n`nLe journal de diagnostic a conservé l'erreur."
+    try {
+        if ($script:Fenetre) {
+            [System.Windows.MessageBox]::Show($message, 'VerifPC — erreur', 'OK', 'Warning') | Out-Null
+        }
+    } catch { }
+    Write-Host ''
+    Write-Host $message -ForegroundColor Red
+    try {
+        $dirScript = Split-Path -Parent $script:CheminScript
+        if ($dirScript) {
+            $logPath = Join-Path $dirScript ('Journal_erreur_{0}.txt' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+            Set-Content -LiteralPath $logPath -Value (($script:Journal -join "`r`n")) -Encoding UTF8
+            Write-Host "Journal enregistré dans : $logPath"
+        }
+    } catch { }
+    exit 1
+}
