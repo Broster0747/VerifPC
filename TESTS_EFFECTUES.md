@@ -43,3 +43,16 @@ script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10
 
 C'est précisément pour ces points que le journal de diagnostic intégré existe : en cas de souci sur
 une machine réelle, le bouton « Journal de diagnostic » montre exactement ce qui n'a pas fonctionné.
+
+## Mise à jour 1.0.1 — retour de test sur une vraie machine Windows
+
+Un utilisateur a exécuté VerifPC 1.0.0 sur un vrai PC Windows 10/11 :
+
+- ✅ Le lanceur, l'affichage des erreurs et la création du journal de diagnostic
+  ont fonctionné comme prévu.
+- ❌ **Bug détecté** (non testable sous Linux, où il n'y a pas de WPF) :
+  `ShowDialog()` était appelé alors que la fenêtre était encore affichée avec
+  `Show()` — WPF refuse `ShowDialog()` sur une fenêtre visible.
+- ✅ **Correction 1.0.1** : la fenêtre est masquée (`Hide()`) juste avant
+  `ShowDialog()`, et le programme sort proprement si l'utilisateur a fermé la
+  fenêtre pendant les contrôles.

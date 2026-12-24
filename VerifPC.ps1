@@ -21,7 +21,7 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil  = '1.0.0'
+$script:VersionOutil  = '1.0.1'
 $script:Journal       = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries = $true
 $script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -1614,6 +1614,8 @@ try {
     ) -join "`n"
     $script:ZoneDetail.Text = Expand-Texte $script:TexteAfficheRaw
 
+    if (-not $script:Fenetre.IsLoaded) { exit 0 }
+    $script:Fenetre.Hide()
     $null = $script:Fenetre.ShowDialog()
     exit 0
 
