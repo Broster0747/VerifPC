@@ -37,9 +37,20 @@ Chaque contrôle a un statut :
 
 Chaque alerte indique **ce qu'elle signifie**, sa **gravité** et **quoi vérifier**.
 
-## 3. Enregistrer un rapport
+## 3. Le rapport, automatique et interactif
 
-En bas de la fenêtre :
+**Dès la fin des contrôles, VerifPC génère automatiquement un rapport HTML et l'ouvre dans votre
+navigateur** (enregistré à côté du logiciel ; si la clé USB est en lecture seule, il est placé dans
+le dossier temporaire de Windows). Ce rapport est un **tableau de bord interactif**, utilisable hors
+ligne :
+
+- **jauge de score global** (0-100) avec verdict en un coup d'œil et tuiles de compteurs colorées ;
+- **filtres** : « Alertes seulement », **recherche plein texte**, déplier/replier tous les détails ;
+- chaque contrôle est une **carte** colorée selon son statut, avec son détail technique repliable ;
+- la **check-list physique** est cochable à l'écran et **mémorisée** dans le navigateur ;
+- bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression).
+
+En bas de la fenêtre, les boutons permettent en plus :
 
 - **Enregistrer le rapport TXT** — rapport lisible dans le Bloc-notes.
 - **Enregistrer le rapport HTML** — rapport coloré, imprimable, avec la liste de contrôle physique.

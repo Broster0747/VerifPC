@@ -21,7 +21,7 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil  = '1.0.1'
+$script:VersionOutil  = '1.1.0'
 $script:Journal       = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries = $true
 $script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -1129,67 +1129,184 @@ function ConvertTo-RapportTexte {
     return $sb.ToString()
 }
 
+function Get-ScoreGlobal {
+    param($Resultats)
+    $n = @{ Reussi = 0; Surveiller = 0; Echec = 0; Indisponible = 0; DroitsRequis = 0 }
+    foreach ($r in $Resultats) { $n[$r.Statut]++ }
+    $score = 100 - (25 * $n.Echec) - (8 * $n.Surveiller) - (2 * $n.DroitsRequis)
+    if ($score -lt 0) { $score = 0 }
+    if ($score -gt 100) { $score = 100 }
+    $libelle = 'Excellent état apparent'
+    $couleur = '#10b981'
+    if ($score -lt 40)      { $libelle = 'Problèmes détectés';   $couleur = '#ef4444' }
+    elseif ($score -lt 60)  { $libelle = 'Prudence';             $couleur = '#f97316' }
+    elseif ($score -lt 75)  { $libelle = 'Points à vérifier';    $couleur = '#f59e0b' }
+    elseif ($score -lt 90)  { $libelle = 'Bon état apparent';    $couleur = '#22c55e' }
+    [pscustomobject]@{ Score = $score; Libelle = $libelle; Couleur = $couleur }
+}
+
 function ConvertTo-RapportHtml {
     param($Resultats, [string]$ResumeMachine)
     $r = Get-ResumeGlobal -Resultats $Resultats
+    $score = Get-ScoreGlobal -Resultats $Resultats
+    $couleurs = @{ Reussi = '#10b981'; Surveiller = '#f59e0b'; Echec = '#ef4444'; Indisponible = '#94a3b8'; DroitsRequis = '#8b5cf6' }
     $sb = New-Object System.Text.StringBuilder
 
     [void]$sb.AppendLine('<!DOCTYPE html>')
     [void]$sb.AppendLine('<html lang="fr">')
-    [void]$sb.AppendLine('<head><meta charset="utf-8"><title>Rapport VerifPC</title>')
+    [void]$sb.AppendLine('<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VerifPC — Rapport de contrôle</title>')
     [void]$sb.AppendLine('<style>')
-    [void]$sb.AppendLine('body{font-family:"Segoe UI",Arial,sans-serif;margin:24px;color:#222;max-width:900px}')
-    [void]$sb.AppendLine('h1{font-size:22px} h2{font-size:17px;border-bottom:2px solid #ddd;padding-bottom:4px;margin-top:28px}')
-    [void]$sb.AppendLine('.carte{border:1px solid #ddd;border-radius:8px;padding:12px 16px;margin:10px 0}')
-    [void]$sb.AppendLine('.resume{font-weight:600;margin-bottom:6px}')
-    [void]$sb.AppendLine('.alerte{background:#FFF3E0;border-left:4px solid #E65100;padding:8px 10px;margin:6px 0;border-radius:4px}')
-    [void]$sb.AppendLine('.alerte-echec{background:#FDECEA;border-left:4px solid #B00020}')
-    [void]$sb.AppendLine('pre{background:#FAFAFA;border:1px solid #eee;border-radius:6px;padding:10px;white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px}')
-    [void]$sb.AppendLine('.badge{display:inline-block;padding:2px 10px;border-radius:10px;color:#fff;font-size:12px;font-weight:600}')
-    [void]$sb.AppendLine('table.checklist{border-collapse:collapse;width:100%}')
-    [void]$sb.AppendLine('table.checklist td,table.checklist th{border:1px solid #ccc;padding:6px 10px;text-align:left;vertical-align:top}')
-    [void]$sb.AppendLine('.footer{margin-top:30px;font-size:12px;color:#555;border-top:1px solid #ccc;padding-top:10px}')
-    [void]$sb.AppendLine('@media print{.noprint{display:none}}')
+    [void]$sb.AppendLine('*{box-sizing:border-box} body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;background:#eef1f8;color:#1e293b;line-height:1.5}')
+    [void]$sb.AppendLine('.hero{background:linear-gradient(135deg,#4338ca 0%,#7c3aed 60%,#a855f7 100%);color:#fff;padding:34px 20px 44px;box-shadow:0 4px 24px rgba(67,56,202,.35)}')
+    [void]$sb.AppendLine('.hero-in{max-width:1000px;margin:0 auto}.marque{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.85}.marque .ver{opacity:.7;font-weight:400}')
+    [void]$sb.AppendLine('.hero h1{margin:6px 0 10px;font-size:27px;font-weight:700}.meta{font-size:14px;opacity:.92}')
+    [void]$sb.AppendLine('main{max-width:1000px;margin:-22px auto 40px;padding:0 16px}')
+    [void]$sb.AppendLine('.carte-principale{background:#fff;border-radius:18px;box-shadow:0 8px 30px rgba(15,23,42,.12);padding:22px 26px;display:flex;flex-wrap:wrap;gap:26px;align-items:center}')
+    [void]$sb.AppendLine('.jauge{width:150px;height:150px;flex:0 0 auto}.jauge svg{width:100%;height:100%}.jauge-fond{fill:none;stroke:#e2e8f0;stroke-width:12}.jauge-valeur{fill:none;stroke-width:12;stroke-linecap:round;transition:stroke-dashoffset 1s ease}')
+    [void]$sb.AppendLine('.jauge-score{font-size:34px;font-weight:800;fill:#1e293b}.jauge-max{font-size:11px;fill:#94a3b8}')
+    [void]$sb.AppendLine('.score-txt{flex:1 1 260px}.score-txt .libelle{font-size:22px;font-weight:800}.score-txt .verdict{margin-top:6px;color:#475569;font-size:13.5px}')
+    [void]$sb.AppendLine('.tuiles{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.tuile{border-radius:12px;padding:8px 16px;text-align:center;min-width:92px}.tuile b{display:block;font-size:22px}.tuile span{font-size:11.5px;font-weight:600}')
+    [void]$sb.AppendLine('.barre-outils{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:20px 0 14px}')
+    [void]$sb.AppendLine('.outil{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;color:#334155;cursor:pointer;transition:all .15s}.outil:hover{border-color:#6366f1;color:#4338ca;box-shadow:0 2px 8px rgba(99,102,241,.25)}')
+    [void]$sb.AppendLine('.outil.actif{background:#4338ca;border-color:#4338ca;color:#fff}.outil input{border:none;outline:none;font:inherit;width:170px}')
+    [void]$sb.AppendLine('.ecarteur{height:16px}')
+    [void]$sb.AppendLine('.carte{background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(15,23,42,.07);margin:0 0 14px;padding:16px 20px;border-left:6px solid #94a3b8;transition:transform .15s,box-shadow .15s}')
+    [void]$sb.AppendLine('.carte:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(15,23,42,.13)}')
+    [void]$sb.AppendLine('.carte.st-Reussi{border-left-color:#10b981}.carte.st-Surveiller{border-left-color:#f59e0b}.carte.st-Echec{border-left-color:#ef4444}.carte.st-Indisponible{border-left-color:#94a3b8}.carte.st-DroitsRequis{border-left-color:#8b5cf6}')
+    [void]$sb.AppendLine('.tete{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.tete h3{margin:0;font-size:16px;font-weight:700;flex:1 1 auto}')
+    [void]$sb.AppendLine('.badge{color:#fff;border-radius:999px;padding:3px 12px;font-size:11.5px;font-weight:700;white-space:nowrap}')
+    [void]$sb.AppendLine('.apercu{margin:8px 0 4px;color:#475569;font-size:13.5px}')
+    [void]$sb.AppendLine('.alerte{background:#fff7ed;border-left:4px solid #f59e0b;border-radius:6px;padding:9px 12px;margin:10px 0;font-size:13.5px}.alerte.grave{background:#fef2f2;border-left-color:#ef4444}')
+    [void]$sb.AppendLine('details{margin-top:10px}summary{cursor:pointer;color:#4338ca;font-weight:600;font-size:13px;user-select:none}summary:hover{color:#6d28d9}')
+    [void]$sb.AppendLine('pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;white-space:pre-wrap;font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;margin:8px 0 0;overflow-x:auto}')
+    [void]$sb.AppendLine('h2.section{font-size:19px;font-weight:800;margin:26px 0 12px;color:#1e293b}')
+    [void]$sb.AppendLine('table.liste{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(15,23,42,.07)}')
+    [void]$sb.AppendLine('table.liste td,table.liste th{padding:10px 14px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top;font-size:13.5px}table.liste th{background:#f1f5f9;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#475569}')
+    [void]$sb.AppendLine('table.liste tr:last-child td{border-bottom:none}table.liste input[type=checkbox]{width:17px;height:17px;accent-color:#4338ca;cursor:pointer}')
+    [void]$sb.AppendLine('.pied{margin-top:30px;font-size:12px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:14px}')
+    [void]$sb.AppendLine('@media print{.barre-outils,.hero{box-shadow:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #e2e8f0}.carte{break-inside:avoid}}')
     [void]$sb.AppendLine('</style></head><body>')
 
-    [void]$sb.AppendLine("<h1>VerifPC v$($script:VersionOutil) — Rapport de contrôle avant achat</h1>")
-    [void]$sb.AppendLine("<p><b>Date du contrôle :</b> $(Get-Date -Format 'dd/MM/yyyy HH:mm') &nbsp; <b>Machine :</b> $(ConvertTo-HtmlTexte $ResumeMachine)</p>")
+    [void]$sb.AppendLine('<header class="hero"><div class="hero-in">')
+    [void]$sb.AppendLine('<div class="marque">&#128737;&#65039; VerifPC <span class="ver">v' + $script:VersionOutil + '</span></div>')
+    [void]$sb.AppendLine('<h1>Rapport de contrôle avant achat</h1>')
+    [void]$sb.AppendLine('<div class="meta">&#128197; Contrôle du ' + (Get-Date -Format 'dd/MM/yyyy à HH:mm') + ' &nbsp;·&nbsp; &#128187; ' + (ConvertTo-HtmlTexte $ResumeMachine) + '</div>')
+    [void]$sb.AppendLine('</div></header>')
+    [void]$sb.AppendLine('<main>')
 
-    [void]$sb.AppendLine('<h2>Résumé global</h2>')
-    [void]$sb.AppendLine("<p>Réussis : $($r.Reussi) &nbsp;|&nbsp; À surveiller : $($r.Surveiller) &nbsp;|&nbsp; Échecs : $($r.Echec) &nbsp;|&nbsp; Indisponibles : $($r.Indisponible) &nbsp;|&nbsp; Droits requis : $($r.DroitsRequis)</p>")
-    [void]$sb.AppendLine("<p><b>$(ConvertTo-HtmlTexte $r.Verdict)</b></p>")
+    $circonf = 326.7
+    $offset = [math]::Round($circonf * (1 - ([double]$score.Score / 100)), 1)
+    [void]$sb.AppendLine('<section class="carte-principale">')
+    [void]$sb.AppendLine('<div class="jauge"><svg viewBox="0 0 120 120">')
+    [void]$sb.AppendLine('<circle class="jauge-fond" cx="60" cy="60" r="52"/>')
+    [void]$sb.AppendLine('<circle class="jauge-valeur" cx="60" cy="60" r="52" transform="rotate(-90 60 60)" style="stroke:' + $score.Couleur + ';stroke-dasharray:' + $circonf + ';stroke-dashoffset:' + $offset + '"/>')
+    [void]$sb.AppendLine('<text class="jauge-score" x="60" y="62" text-anchor="middle">' + $score.Score + '</text>')
+    [void]$sb.AppendLine('<text class="jauge-max" x="60" y="80" text-anchor="middle">/ 100</text>')
+    [void]$sb.AppendLine('</svg></div>')
+    [void]$sb.AppendLine('<div class="score-txt">')
+    [void]$sb.AppendLine('<div class="libelle" style="color:' + $score.Couleur + '">' + $score.Libelle + '</div>')
+    [void]$sb.AppendLine('<div class="verdict">' + (ConvertTo-HtmlTexte $r.Verdict) + '</div>')
+    [void]$sb.AppendLine('<div class="tuiles">')
+    [void]$sb.AppendLine('<div class="tuile" style="background:#e8f7ee;color:#166534"><b>' + $r.Reussi + '</b><span>Réussis</span></div>')
+    [void]$sb.AppendLine('<div class="tuile" style="background:#fef3c7;color:#92400e"><b>' + $r.Surveiller + '</b><span>À surveiller</span></div>')
+    [void]$sb.AppendLine('<div class="tuile" style="background:#fee2e2;color:#991b1b"><b>' + $r.Echec + '</b><span>Échecs</span></div>')
+    [void]$sb.AppendLine('<div class="tuile" style="background:#f1f5f9;color:#475569"><b>' + $r.Indisponible + '</b><span>Indisponibles</span></div>')
+    [void]$sb.AppendLine('<div class="tuile" style="background:#ede9fe;color:#5b21b6"><b>' + $r.DroitsRequis + '</b><span>Droits requis</span></div>')
+    [void]$sb.AppendLine('</div></div></section>')
 
-    [void]$sb.AppendLine('<h2>Détail des contrôles</h2>')
+    [void]$sb.AppendLine('<div class="barre-outils">')
+    [void]$sb.AppendLine('<button class="outil actif" id="f-tous">Tout afficher</button>')
+    [void]$sb.AppendLine('<button class="outil" id="f-alertes">⚠ Alertes seulement</button>')
+    [void]$sb.AppendLine('<button class="outil" id="f-deplier">Déplier tout</button>')
+    [void]$sb.AppendLine('<button class="outil" id="f-imprimer">🖨 Imprimer</button>')
+    [void]$sb.AppendLine('<button class="outil" id="f-effacer">♻ Effacer les cases cochées</button>')
+    [void]$sb.AppendLine('<button class="outil">🔍 <input id="f-recherche" type="search" placeholder="Rechercher…"></button>')
+    [void]$sb.AppendLine('</div>')
+
+    [void]$sb.AppendLine('<h2 class="section">Détail des contrôles</h2>')
     foreach ($res in $Resultats) {
-        $couleur = $script:StatutCouleurs[$res.Statut]
+        $c = $couleurs[$res.Statut]
         $ligne = Get-LigneStatut $res.Statut
-        [void]$sb.AppendLine('<div class="carte">')
-        [void]$sb.AppendLine('<p class="resume"><span class="badge" style="background:' + $couleur + '">' + (ConvertTo-HtmlTexte $ligne) + '</span> &nbsp;' + (ConvertTo-HtmlTexte $res.Nom) + '</p>')
-        [void]$sb.AppendLine('<p>' + (ConvertTo-HtmlTexte $res.Resume) + '</p>')
+        $nbAlertes = @($res.Alertes).Count
+        [void]$sb.AppendLine('<article class="carte st-' + $res.Statut + '" data-statut="' + $res.Statut + '" data-alertes="' + $nbAlertes + '">')
+        [void]$sb.AppendLine('<div class="tete"><span class="badge" style="background:' + $c + '">' + (ConvertTo-HtmlTexte $ligne) + '</span><h3>' + (ConvertTo-HtmlTexte $res.Nom) + '</h3></div>')
+        [void]$sb.AppendLine('<p class="apercu">' + (ConvertTo-HtmlTexte $res.Resume) + '</p>')
         foreach ($a in $res.Alertes) {
-            $classeAlerte = if ($res.Statut -eq 'Echec') { 'alerte alerte-echec' } else { 'alerte' }
+            $classeAlerte = if ($res.Statut -eq 'Echec') { 'alerte grave' } else { 'alerte' }
             [void]$sb.AppendLine('<div class="' + $classeAlerte + '"><b>Alerte :</b> ' + (ConvertTo-HtmlTexte (Expand-Texte $a)) + '</div>')
         }
-        [void]$sb.AppendLine('<pre>' + (ConvertTo-HtmlTexte (Expand-Texte $res.Texte)) + '</pre>')
-        [void]$sb.AppendLine('</div>')
+        [void]$sb.AppendLine('<details><summary>Voir le détail technique</summary><pre>' + (ConvertTo-HtmlTexte (Expand-Texte $res.Texte)) + '</pre></details>')
+        [void]$sb.AppendLine('</article>')
     }
 
-    [void]$sb.AppendLine('<h2>Inspection physique — à faire à la main</h2>')
-    [void]$sb.AppendLine('<p class="noprint">Imprimez cette page et cochez chaque case au stylo.</p>')
-    [void]$sb.AppendLine('<table class="checklist"><tr><th style="width:60px">Fait</th><th>Zone</th><th>À vérifier</th></tr>')
+    [void]$sb.AppendLine('<h2 class="section">Inspection physique — à faire à la main</h2>')
+    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin-top:-6px">Les cases cochées sont mémorisées dans ce navigateur. Imprimez la page pour cocher au stylo.</p>')
+    [void]$sb.AppendLine('<table class="liste"><tr><th style="width:56px">Fait</th><th style="width:170px">Zone</th><th>À vérifier</th></tr>')
+    $iCase = 0
     foreach ($c in $script:ChecklistPhysique) {
-        [void]$sb.AppendLine('<tr><td>&nbsp;</td><td><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '</td></tr>')
+        [void]$sb.AppendLine('<tr><td><input type="checkbox" data-case="' + $iCase + '"></td><td><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '</td></tr>')
+        $iCase++
     }
     [void]$sb.AppendLine('</table>')
 
-    [void]$sb.AppendLine('<div class="footer">')
-    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut.</p>")
+    [void]$sb.AppendLine('<div class="pied">')
+    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
     if ($script:MasquerSeries) { [void]$sb.AppendLine('<p>Numéros de série masqués à la demande.</p>') }
-    [void]$sb.AppendLine("<p>Rapport généré par VerifPC v$($script:VersionOutil) — outil local, sans accès Internet.</p>")
+    [void]$sb.AppendLine("<p>Généré localement par VerifPC v$($script:VersionOutil) — sans accès Internet, fichier autonome (fonctionne hors ligne).</p>")
     [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('</main>')
+
+    [void]$sb.AppendLine('<script>')
+    [void]$sb.AppendLine('(function(){')
+    [void]$sb.AppendLine('"use strict";')
+    [void]$sb.AppendLine('var cartes = Array.prototype.slice.call(document.querySelectorAll(".carte"));')
+    [void]$sb.AppendLine('var bTous = document.getElementById("f-tous");')
+    [void]$sb.AppendLine('var bAlertes = document.getElementById("f-alertes");')
+    [void]$sb.AppendLine('function activer(b){ bTous.classList.remove("actif"); bAlertes.classList.remove("actif"); b.classList.add("actif"); }')
+    [void]$sb.AppendLine('bTous.addEventListener("click", function(){ activer(bTous); cartes.forEach(function(c){ c.style.display = ""; }); });')
+    [void]$sb.AppendLine('bAlertes.addEventListener("click", function(){ activer(bAlertes); cartes.forEach(function(c){ c.style.display = (c.getAttribute("data-alertes") !== "0") ? "" : "none"; }); });')
+    [void]$sb.AppendLine('var recherche = document.getElementById("f-recherche");')
+    [void]$sb.AppendLine('recherche.addEventListener("input", function(){ var q = recherche.value.toLowerCase(); cartes.forEach(function(c){ var t = c.textContent.toLowerCase(); c.style.display = (t.indexOf(q) !== -1) ? "" : "none"; }); });')
+    [void]$sb.AppendLine('var bDeplier = document.getElementById("f-deplier");')
+    [void]$sb.AppendLine('var ouverts = false;')
+    [void]$sb.AppendLine('bDeplier.addEventListener("click", function(){ ouverts = !ouverts; Array.prototype.forEach.call(document.querySelectorAll("details"), function(d){ d.open = ouverts; }); bDeplier.textContent = ouverts ? "Replier tout" : "Déplier tout"; });')
+    [void]$sb.AppendLine('document.getElementById("f-imprimer").addEventListener("click", function(){ window.print(); });')
+    [void]$sb.AppendLine('window.addEventListener("beforeprint", function(){ Array.prototype.forEach.call(document.querySelectorAll("details"), function(d){ d.open = true; }); });')
+    [void]$sb.AppendLine('var cases = Array.prototype.slice.call(document.querySelectorAll("input[type=checkbox][data-case]"));')
+    [void]$sb.AppendLine('function charger(){ var sauve = {}; try { sauve = JSON.parse(localStorage.getItem("verifpc-checklist") || "{}") || {}; } catch(e) {} cases.forEach(function(cb, i){ cb.checked = !!sauve[i]; }); }')
+    [void]$sb.AppendLine('function enregistrer(){ var etat = {}; cases.forEach(function(cb, i){ if (cb.checked) { etat[i] = true; } }); try { localStorage.setItem("verifpc-checklist", JSON.stringify(etat)); } catch(e) {} }')
+    [void]$sb.AppendLine('cases.forEach(function(cb){ cb.addEventListener("change", enregistrer); });')
+    [void]$sb.AppendLine('document.getElementById("f-effacer").addEventListener("click", function(){ cases.forEach(function(cb){ cb.checked = false; }); enregistrer(); });')
+    [void]$sb.AppendLine('charger();')
+    [void]$sb.AppendLine('})();')
+    [void]$sb.AppendLine('</script>')
     [void]$sb.AppendLine('</body></html>')
 
     return $sb.ToString()
+}
+
+function Publish-RapportAutomatique {
+    param($Resultats, [string]$ResumeMachine)
+    $html = ConvertTo-RapportHtml -Resultats $Resultats -ResumeMachine $ResumeMachine
+    $horodatage = Get-Date -Format 'yyyyMMdd_HHmm'
+    $candidats = @()
+    try { $dirScript = Split-Path -Parent $script:CheminScript; if ($dirScript) { $candidats += $dirScript } } catch { }
+    $candidats += [System.IO.Path]::GetTempPath()
+    foreach ($dossier in ($candidats | Where-Object { $_ })) {
+        try {
+            $chemin = Join-Path $dossier ("Rapport_VerifPC_{0}.html" -f $horodatage)
+            Set-Content -LiteralPath $chemin -Value $html -Encoding UTF8 -ErrorAction Stop
+            try {
+                Start-Process -FilePath $chemin | Out-Null
+            } catch {
+                Write-Journal -Source 'Rapport automatique (navigateur)' -Message $_.Exception.Message
+            }
+            return $chemin
+        } catch {
+            Write-Journal -Source 'Rapport automatique' -Message $_.Exception.Message
+        }
+    }
+    return $null
 }
 
 function Save-FichierRapport {
@@ -1385,9 +1502,19 @@ function Start-Interface {
     $xamlSource = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="VérifPC — Contrôle d'un PC avant achat" Height="700" Width="940"
-        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#FBFBFB">
-  <Grid Margin="14">
+        Title="VérifPC — Contrôle d'un PC avant achat" Height="720" Width="980"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#F3F5FB">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#C7D2FE"/>
+      <Setter Property="Foreground" Value="#312E81"/>
+      <Setter Property="Padding" Value="8,5"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="16">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
@@ -1397,13 +1524,47 @@ function Start-Interface {
     </Grid.RowDefinitions>
 
     <StackPanel Grid.Row="0">
-      <TextBlock Text="VérifPC — contrôle de l'état général du PC avant achat" FontSize="18" FontWeight="Bold" Foreground="#1A237E"/>
-      <TextBlock x:Name="TexteMachine" Text="Analyse en cours…" Margin="0,2,0,0" Foreground="#444444"/>
+      <TextBlock FontSize="20" FontWeight="Bold" Foreground="#312E81">
+        <Run Text="🛡️ VérifPC"/><Run Text="   contrôle de l'état général du PC avant achat" FontSize="13.5" FontWeight="Normal" Foreground="#64748B"/>
+      </TextBlock>
+      <TextBlock x:Name="TexteMachine" Text="Analyse en cours…" Margin="2,4,0,0" Foreground="#475569"/>
     </StackPanel>
 
-    <StackPanel Grid.Row="1" Margin="0,10,0,8">
-      <ProgressBar x:Name="Progression" Height="14" Minimum="0" Maximum="100" Value="0"/>
-      <TextBlock x:Name="TexteProgression" Text="Préparation…" Margin="0,5,0,0"/>
+    <StackPanel Grid.Row="1" Margin="0,12,0,10">
+      <UniformGrid Columns="5">
+        <Border CornerRadius="10" Background="#E8F7EE" Padding="12,7" Margin="0,0,8,0">
+          <StackPanel>
+            <TextBlock Text="✔ Réussis" FontSize="11" Foreground="#166534"/>
+            <TextBlock x:Name="TuileReussi" Text="–" FontSize="20" FontWeight="Bold" Foreground="#166534"/>
+          </StackPanel>
+        </Border>
+        <Border CornerRadius="10" Background="#FEF3C7" Padding="12,7" Margin="0,0,8,0">
+          <StackPanel>
+            <TextBlock Text="⚠ À surveiller" FontSize="11" Foreground="#92400E"/>
+            <TextBlock x:Name="TuileSurveiller" Text="–" FontSize="20" FontWeight="Bold" Foreground="#92400E"/>
+          </StackPanel>
+        </Border>
+        <Border CornerRadius="10" Background="#FEE2E2" Padding="12,7" Margin="0,0,8,0">
+          <StackPanel>
+            <TextBlock Text="✖ Échecs" FontSize="11" Foreground="#991B1B"/>
+            <TextBlock x:Name="TuileEchec" Text="–" FontSize="20" FontWeight="Bold" Foreground="#991B1B"/>
+          </StackPanel>
+        </Border>
+        <Border CornerRadius="10" Background="#F1F5F9" Padding="12,7" Margin="0,0,8,0">
+          <StackPanel>
+            <TextBlock Text="○ Indisponibles" FontSize="11" Foreground="#475569"/>
+            <TextBlock x:Name="TuileIndisponible" Text="–" FontSize="20" FontWeight="Bold" Foreground="#475569"/>
+          </StackPanel>
+        </Border>
+        <Border CornerRadius="10" Background="#EDE9FE" Padding="12,7">
+          <StackPanel>
+            <TextBlock Text="▲ Droits requis" FontSize="11" Foreground="#5B21B6"/>
+            <TextBlock x:Name="TuileDroitsRequis" Text="–" FontSize="20" FontWeight="Bold" Foreground="#5B21B6"/>
+          </StackPanel>
+        </Border>
+      </UniformGrid>
+      <ProgressBar x:Name="Progression" Height="10" Minimum="0" Maximum="100" Value="0" Margin="0,10,0,0"/>
+      <TextBlock x:Name="TexteProgression" Text="Préparation…" Margin="2,6,0,0" Foreground="#475569"/>
     </StackPanel>
 
     <Grid Grid.Row="2">
@@ -1413,29 +1574,30 @@ function Start-Interface {
         <RowDefinition Height="2*"/>
         <RowDefinition Height="3*"/>
       </Grid.RowDefinitions>
-      <TextBlock Text="Résultats des contrôles (cliquer sur une ligne pour voir le détail) :" FontWeight="SemiBold"/>
-      <TextBlock Grid.Row="1" Text="✔ Réussi    ⚠ À surveiller    ✖ Échec    ○ Indisponible (Windows ne fournit pas l'information — ce n'est pas une panne)    ▲ Contrôle nécessitant les droits administrateur"
-                 FontSize="11.5" Foreground="#666666" Margin="0,4,0,6" TextWrapping="Wrap"/>
-      <ListView x:Name="ListeResultats" Grid.Row="2" Margin="0,0,0,10" SelectionMode="Single">
+      <TextBlock Text="Résultats des contrôles (cliquer sur une ligne pour voir le détail) :" FontWeight="SemiBold" Foreground="#1E293B"/>
+      <TextBlock Grid.Row="1" FontSize="11.5" Margin="0,4,0,6" TextWrapping="Wrap" Foreground="#64748B">
+        <Run Text="✔ Réussi" Foreground="#166534"/><Run Text="    "/><Run Text="⚠ À surveiller" Foreground="#92400E"/><Run Text="    "/><Run Text="✖ Échec" Foreground="#991B1B"/><Run Text="    "/><Run Text="○ Indisponible (Windows ne fournit pas l'information — ce n'est pas une panne)" Foreground="#475569"/><Run Text="    "/><Run Text="▲ Droits administrateur requis" Foreground="#5B21B6"/>
+      </TextBlock>
+      <ListView x:Name="ListeResultats" Grid.Row="2" Margin="0,0,0,10" SelectionMode="Single" Background="#FFFFFF" BorderBrush="#E2E8F0">
         <ListView.ItemContainerStyle>
           <Style TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="4,3"/>
             <Style.Triggers>
               <DataTrigger Binding="{Binding Cle}" Value="Reussi">
-                <Setter Property="Foreground" Value="#1B5E20"/>
+                <Setter Property="Foreground" Value="#166534"/>
               </DataTrigger>
               <DataTrigger Binding="{Binding Cle}" Value="Surveiller">
-                <Setter Property="Foreground" Value="#B45309"/>
+                <Setter Property="Foreground" Value="#92400E"/>
               </DataTrigger>
               <DataTrigger Binding="{Binding Cle}" Value="Echec">
-                <Setter Property="Foreground" Value="#B00020"/>
+                <Setter Property="Foreground" Value="#991B1B"/>
               </DataTrigger>
               <DataTrigger Binding="{Binding Cle}" Value="Indisponible">
-                <Setter Property="Foreground" Value="#616161"/>
+                <Setter Property="Foreground" Value="#475569"/>
               </DataTrigger>
               <DataTrigger Binding="{Binding Cle}" Value="DroitsRequis">
-                <Setter Property="Foreground" Value="#6A1B9A"/>
+                <Setter Property="Foreground" Value="#5B21B6"/>
               </DataTrigger>
             </Style.Triggers>
           </Style>
@@ -1449,18 +1611,18 @@ function Start-Interface {
         </ListView.View>
       </ListView>
       <TextBox x:Name="ZoneDetail" Grid.Row="3" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-               FontFamily="Consolas" FontSize="12.5" Background="#FFFFFF" BorderBrush="#CCCCCC"/>
+               FontFamily="Consolas" FontSize="12.5" Background="#FFFFFF" BorderBrush="#E2E8F0"/>
     </Grid>
 
-    <CheckBox x:Name="CaseMasquer" Grid.Row="3" Content="Masquer les numéros de série dans les rapports (recommandé)" IsChecked="True" Margin="0,6,0,8"/>
+    <CheckBox x:Name="CaseMasquer" Grid.Row="3" Content="Masquer les numéros de série dans les rapports (recommandé)" IsChecked="True" Margin="0,8,0,8" Foreground="#334155"/>
 
     <WrapPanel Grid.Row="4">
-      <Button x:Name="BoutonTxt" Content="Enregistrer le rapport TXT" Width="195" Height="32" Margin="0,0,8,4"/>
-      <Button x:Name="BoutonHtml" Content="Enregistrer le rapport HTML" Width="195" Height="32" Margin="0,0,8,4"/>
-      <Button x:Name="BoutonBatterie" Content="Rapport batterie détaillé" Width="175" Height="32" Margin="0,0,8,4"/>
-      <Button x:Name="BoutonChecklist" Content="Inspection physique" Width="140" Height="32" Margin="0,0,8,4"/>
-      <Button x:Name="BoutonJournal" Content="Journal de diagnostic" Width="155" Height="32" Margin="0,0,8,4"/>
-      <Button x:Name="BoutonAdmin" Content="Relancer en administrateur" Width="180" Height="32" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonTxt" Content="💾 Enregistrer le rapport TXT" Width="205" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonHtml" Content="🌐 Enregistrer le rapport HTML" Width="205" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonBatterie" Content="🔋 Rapport batterie détaillé" Width="195" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonChecklist" Content="🖐 Inspection physique" Width="160" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonJournal" Content="🧪 Journal de diagnostic" Width="170" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonAdmin" Content="⚙ Relancer en administrateur" Width="195" Margin="0,0,8,4"/>
     </WrapPanel>
   </Grid>
 </Window>
@@ -1470,6 +1632,11 @@ function Start-Interface {
     $script:Fenetre = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 
     $script:TexteMachine     = $script:Fenetre.FindName('TexteMachine')
+    $script:TuileReussi      = $script:Fenetre.FindName('TuileReussi')
+    $script:TuileSurveiller  = $script:Fenetre.FindName('TuileSurveiller')
+    $script:TuileEchec       = $script:Fenetre.FindName('TuileEchec')
+    $script:TuileIndisponible = $script:Fenetre.FindName('TuileIndisponible')
+    $script:TuileDroitsRequis = $script:Fenetre.FindName('TuileDroitsRequis')
     $script:Progression      = $script:Fenetre.FindName('Progression')
     $script:TexteProgression = $script:Fenetre.FindName('TexteProgression')
     $script:ListeResultats   = $script:Fenetre.FindName('ListeResultats')
@@ -1563,6 +1730,8 @@ try {
             Set-Content -LiteralPath $RapportChemin -Value $rapportTxt -Encoding UTF8
             Write-Output "Rapport enregistré dans : $RapportChemin"
         }
+        $cheminAuto = Publish-RapportAutomatique -Resultats $resultats -ResumeMachine $resumeMachine
+        if ($cheminAuto) { Write-Output "Rapport HTML automatique : $cheminAuto (ouvert dans le navigateur)" }
         exit 0
     }
 
@@ -1601,6 +1770,18 @@ try {
     $script:TexteProgression.Text = "Contrôles terminés — Réussis : $($resumeGlobal.Reussi) · À surveiller : $($resumeGlobal.Surveiller) · Échecs : $($resumeGlobal.Echec) · Indisponibles : $($resumeGlobal.Indisponible) · Droits requis : $($resumeGlobal.DroitsRequis)"
     $script:Progression.IsIndeterminate = $false
     $script:Progression.Value = 100
+
+    $script:TuileReussi.Text = [string]$resumeGlobal.Reussi
+    $script:TuileSurveiller.Text = [string]$resumeGlobal.Surveiller
+    $script:TuileEchec.Text = [string]$resumeGlobal.Echec
+    $script:TuileIndisponible.Text = [string]$resumeGlobal.Indisponible
+    $script:TuileDroitsRequis.Text = [string]$resumeGlobal.DroitsRequis
+
+    $cheminRapportAuto = Publish-RapportAutomatique -Resultats $script:ResultatsFinaux -ResumeMachine $script:ResumeMachine
+    if ($cheminRapportAuto) {
+        $script:TexteProgression.Text = "Contrôles terminés — rapport HTML enregistré et ouvert dans votre navigateur."
+        $script:TexteMachine.Text = "Machine contrôlée : $($script:ResumeMachine)  ·  Rapport : $cheminRapportAuto"
+    }
 
     $script:TexteAfficheRaw = @(
         "RÉSUMÉ GLOBAL"

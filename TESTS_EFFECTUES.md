@@ -56,3 +56,23 @@ Un utilisateur a exécuté VerifPC 1.0.0 sur un vrai PC Windows 10/11 :
 - ✅ **Correction 1.0.1** : la fenêtre est masquée (`Hide()`) juste avant
   `ShowDialog()`, et le programme sort proprement si l'utilisateur a fermé la
   fenêtre pendant les contrôles.
+
+## Mise à jour 1.1.0 — rapport HTML interactif + interface relookée
+
+- Nouveau **rapport HTML « tableau de bord »** : jauge SVG de score global, tuiles de compteurs,
+  cartes de contrôle colorées avec détails repliables, filtres (alertes seulement), recherche plein
+  texte, check-list cochable mémorisée (localStorage), impression optimisée — le tout dans un
+  **fichier autonome hors ligne** (aucune ressource externe, aucun réseau).
+- **Génération et ouverture automatiques** du rapport HTML en fin de contrôle (mode graphique et
+  mode console), avec repli : si le dossier du logiciel n'est pas accessible en écriture (clé USB
+  protégée), le rapport est écrit dans le dossier temporaire ; si le navigateur ne s'ouvre pas,
+  l'erreur est notée au journal et le chemin reste affiché.
+- **Interface WPF repensée** : tuiles de synthèse colorées (réussis / à surveiller / échecs /
+  indisponibles / droits requis) mises à jour en temps réel, palette et typographie modernisées,
+  boutons stylés, légende en badges colorés.
+- Tests exécutés : syntaxe (analyseur PowerShell), `-AutoTest` (rapport d'exemple vérifié : jauge,
+  5 tuiles, 6 cartes, 14 cases de check-list, score 90/100 exact), `-SansInterface` sur
+  environnement dégradé (sortie 0, stderr vide, rapport automatique créé, erreur d'ouverture
+  navigateur correctement consignée au journal).
+- **Reste à valider sur un vrai PC Windows** : rendu de la nouvelle fenêtre WPF, ouverture
+  automatique du navigateur (dépend du navigateur par défaut), rendu du rapport.
