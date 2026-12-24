@@ -21,7 +21,7 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil  = '1.1.0'
+$script:VersionOutil  = '1.2.0'
 $script:Journal       = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries = $true
 $script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -1150,6 +1150,13 @@ function ConvertTo-RapportHtml {
     $r = Get-ResumeGlobal -Resultats $Resultats
     $score = Get-ScoreGlobal -Resultats $Resultats
     $couleurs = @{ Reussi = '#10b981'; Surveiller = '#f59e0b'; Echec = '#ef4444'; Indisponible = '#94a3b8'; DroitsRequis = '#8b5cf6' }
+    $poidsZone = @{
+        'Écran' = 3; 'Charnières' = 2; 'Clavier' = 2; 'Pavé tactile' = 2; 'Ports' = 3
+        'Caméra et micro' = 1; 'Haut-parleurs' = 1; 'Ventilateurs' = 3; 'Chargeur' = 3
+        'Batterie amovible' = 1; 'Châssis' = 2; 'Accessoires' = 1; 'Test de charge' = 3
+    }
+    $poidsJs = ($script:ChecklistPhysique | ForEach-Object { [int]$poidsZone[$_.Zone] }) -join ','
+    $totalPoids = ($script:ChecklistPhysique | ForEach-Object { [int]$poidsZone[$_.Zone] } | Measure-Object -Sum).Sum
     $sb = New-Object System.Text.StringBuilder
 
     [void]$sb.AppendLine('<!DOCTYPE html>')
@@ -1162,14 +1169,13 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('.hero h1{margin:6px 0 10px;font-size:27px;font-weight:700}.meta{font-size:14px;opacity:.92}')
     [void]$sb.AppendLine('main{max-width:1000px;margin:-22px auto 40px;padding:0 16px}')
     [void]$sb.AppendLine('.carte-principale{background:#fff;border-radius:18px;box-shadow:0 8px 30px rgba(15,23,42,.12);padding:22px 26px;display:flex;flex-wrap:wrap;gap:26px;align-items:center}')
-    [void]$sb.AppendLine('.jauge{width:150px;height:150px;flex:0 0 auto}.jauge svg{width:100%;height:100%}.jauge-fond{fill:none;stroke:#e2e8f0;stroke-width:12}.jauge-valeur{fill:none;stroke-width:12;stroke-linecap:round;transition:stroke-dashoffset 1s ease}')
+    [void]$sb.AppendLine('.jauge{width:150px;height:150px;flex:0 0 auto}.jauge svg{width:100%;height:100%}.jauge-fond{fill:none;stroke:#e2e8f0;stroke-width:12}.jauge-valeur{fill:none;stroke-width:12;stroke-linecap:round;transition:stroke-dashoffset .8s ease,stroke .4s ease}')
     [void]$sb.AppendLine('.jauge-score{font-size:34px;font-weight:800;fill:#1e293b}.jauge-max{font-size:11px;fill:#94a3b8}')
-    [void]$sb.AppendLine('.score-txt{flex:1 1 260px}.score-txt .libelle{font-size:22px;font-weight:800}.score-txt .verdict{margin-top:6px;color:#475569;font-size:13.5px}')
+    [void]$sb.AppendLine('.score-txt{flex:1 1 260px}.score-txt .libelle{font-size:22px;font-weight:800}.score-txt .verdict{margin-top:6px;color:#475569;font-size:13.5px}.score-txt .sous{margin-top:4px;color:#94a3b8;font-size:12px}')
     [void]$sb.AppendLine('.tuiles{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.tuile{border-radius:12px;padding:8px 16px;text-align:center;min-width:92px}.tuile b{display:block;font-size:22px}.tuile span{font-size:11.5px;font-weight:600}')
     [void]$sb.AppendLine('.barre-outils{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:20px 0 14px}')
     [void]$sb.AppendLine('.outil{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600;color:#334155;cursor:pointer;transition:all .15s}.outil:hover{border-color:#6366f1;color:#4338ca;box-shadow:0 2px 8px rgba(99,102,241,.25)}')
     [void]$sb.AppendLine('.outil.actif{background:#4338ca;border-color:#4338ca;color:#fff}.outil input{border:none;outline:none;font:inherit;width:170px}')
-    [void]$sb.AppendLine('.ecarteur{height:16px}')
     [void]$sb.AppendLine('.carte{background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(15,23,42,.07);margin:0 0 14px;padding:16px 20px;border-left:6px solid #94a3b8;transition:transform .15s,box-shadow .15s}')
     [void]$sb.AppendLine('.carte:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(15,23,42,.13)}')
     [void]$sb.AppendLine('.carte.st-Reussi{border-left-color:#10b981}.carte.st-Surveiller{border-left-color:#f59e0b}.carte.st-Echec{border-left-color:#ef4444}.carte.st-Indisponible{border-left-color:#94a3b8}.carte.st-DroitsRequis{border-left-color:#8b5cf6}')
@@ -1180,11 +1186,28 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('details{margin-top:10px}summary{cursor:pointer;color:#4338ca;font-weight:600;font-size:13px;user-select:none}summary:hover{color:#6d28d9}')
     [void]$sb.AppendLine('pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;white-space:pre-wrap;font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;margin:8px 0 0;overflow-x:auto}')
     [void]$sb.AppendLine('h2.section{font-size:19px;font-weight:800;margin:26px 0 12px;color:#1e293b}')
+    [void]$sb.AppendLine('.barres{margin-top:12px;display:flex;flex-direction:column;gap:8px}.barre{display:flex;align-items:center;gap:10px;font-size:12.5px}.barre label{flex:0 0 190px;color:#475569}.barre b{flex:0 0 44px;text-align:right}')
+    [void]$sb.AppendLine('.piste{flex:1;height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden}.remplissage{height:100%;width:0;border-radius:999px;transition:width .5s ease,background-color .3s ease}')
+    [void]$sb.AppendLine('#avisBox{border-radius:12px;padding:12px 16px;font-weight:700;font-size:15px;color:#fff;margin-top:14px;transition:background-color .3s ease}')
+    [void]$sb.AppendLine('#raisons{margin:12px 0 0;padding:0 0 0 2px;list-style:none;font-size:13px;color:#475569}#raisons li{padding:2px 0}')
     [void]$sb.AppendLine('table.liste{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(15,23,42,.07)}')
     [void]$sb.AppendLine('table.liste td,table.liste th{padding:10px 14px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top;font-size:13.5px}table.liste th{background:#f1f5f9;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#475569}')
-    [void]$sb.AppendLine('table.liste tr:last-child td{border-bottom:none}table.liste input[type=checkbox]{width:17px;height:17px;accent-color:#4338ca;cursor:pointer}')
+    [void]$sb.AppendLine('table.liste tr:last-child td{border-bottom:none}')
+    [void]$sb.AppendLine('.cbox{appearance:none;-webkit-appearance:none;width:23px;height:23px;border:2px solid #94a3b8;border-radius:7px;cursor:pointer;position:relative;background:#fff;transition:border-color .2s,background-color .2s;display:inline-block;vertical-align:middle}')
+    [void]$sb.AppendLine('.cbox:hover{border-color:#4338ca;box-shadow:0 0 0 4px rgba(67,56,202,.12)}')
+    [void]$sb.AppendLine('.cbox.coche-ok{background:#10b981;border-color:#10b981;animation:cbox-pop .35s cubic-bezier(.2,1.6,.4,1)}')
+    [void]$sb.AppendLine('.cbox.coche-ok::after{content:"";position:absolute;left:6px;top:2px;width:6px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg);animation:cbox-trait .25s ease .06s both}')
+    [void]$sb.AppendLine('.cbox.coche-pb{background:#ef4444;border-color:#ef4444;animation:cbox-pop .35s cubic-bezier(.2,1.6,.4,1)}')
+    [void]$sb.AppendLine('.cbox.coche-pb::after{content:"\\2715";position:absolute;left:0;top:-1px;width:100%;text-align:center;color:#fff;font-size:14px;font-weight:800;animation:cbox-trait .25s ease .06s both}')
+    [void]$sb.AppendLine('@keyframes cbox-pop{0%{transform:scale(.65)}55%{transform:scale(1.18)}100%{transform:scale(1)}}')
+    [void]$sb.AppendLine('@keyframes cbox-trait{from{opacity:0;transform:rotate(45deg) scale(.3)}to{opacity:1;transform:rotate(45deg) scale(1)}}')
+    [void]$sb.AppendLine('tr.ligne-ok td{background-color:#f0fdf4}tr.ligne-pb td{background-color:#fef2f2}')
+    [void]$sb.AppendLine('tr.sweep-ok td{background-image:linear-gradient(90deg,#6ee7b7,#f0fdf4);background-size:220% 100%;background-position:100% 0;animation:lumiere-vert .8s ease forwards}')
+    [void]$sb.AppendLine('tr.sweep-pb td{background-image:linear-gradient(90deg,#fca5a5,#fef2f2);background-size:220% 100%;background-position:100% 0;animation:lumiere-rouge .8s ease forwards}')
+    [void]$sb.AppendLine('@keyframes lumiere-vert{to{background-position:0 0}}@keyframes lumiere-rouge{to{background-position:0 0}}')
+    [void]$sb.AppendLine('.gravpill{display:inline-block;font-size:10.5px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:middle}.g3{background:#fee2e2;color:#991b1b}.g2{background:#fef3c7;color:#92400e}.g1{background:#f1f5f9;color:#64748b}')
     [void]$sb.AppendLine('.pied{margin-top:30px;font-size:12px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:14px}')
-    [void]$sb.AppendLine('@media print{.barre-outils,.hero{box-shadow:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #e2e8f0}.carte{break-inside:avoid}}')
+    [void]$sb.AppendLine('@media print{.barre-outils{display:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #e2e8f0}.carte{break-inside:avoid}tr.sweep-ok td,tr.sweep-pb td{animation:none;background-image:none}}')
     [void]$sb.AppendLine('</style></head><body>')
 
     [void]$sb.AppendLine('<header class="hero"><div class="hero-in">')
@@ -1206,6 +1229,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('<div class="score-txt">')
     [void]$sb.AppendLine('<div class="libelle" style="color:' + $score.Couleur + '">' + $score.Libelle + '</div>')
     [void]$sb.AppendLine('<div class="verdict">' + (ConvertTo-HtmlTexte $r.Verdict) + '</div>')
+    [void]$sb.AppendLine('<div class="sous">Ce score reflète uniquement les contrôles automatiques. Il est combiné plus bas avec votre inspection physique.</div>')
     [void]$sb.AppendLine('<div class="tuiles">')
     [void]$sb.AppendLine('<div class="tuile" style="background:#e8f7ee;color:#166534"><b>' + $r.Reussi + '</b><span>Réussis</span></div>')
     [void]$sb.AppendLine('<div class="tuile" style="background:#fef3c7;color:#92400e"><b>' + $r.Surveiller + '</b><span>À surveiller</span></div>')
@@ -1219,7 +1243,6 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('<button class="outil" id="f-alertes">⚠ Alertes seulement</button>')
     [void]$sb.AppendLine('<button class="outil" id="f-deplier">Déplier tout</button>')
     [void]$sb.AppendLine('<button class="outil" id="f-imprimer">🖨 Imprimer</button>')
-    [void]$sb.AppendLine('<button class="outil" id="f-effacer">♻ Effacer les cases cochées</button>')
     [void]$sb.AppendLine('<button class="outil">🔍 <input id="f-recherche" type="search" placeholder="Rechercher…"></button>')
     [void]$sb.AppendLine('</div>')
 
@@ -1239,18 +1262,40 @@ function ConvertTo-RapportHtml {
         [void]$sb.AppendLine('</article>')
     }
 
-    [void]$sb.AppendLine('<h2 class="section">Inspection physique — à faire à la main</h2>')
-    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin-top:-6px">Les cases cochées sont mémorisées dans ce navigateur. Imprimez la page pour cocher au stylo.</p>')
-    [void]$sb.AppendLine('<table class="liste"><tr><th style="width:56px">Fait</th><th style="width:170px">Zone</th><th>À vérifier</th></tr>')
+    [void]$sb.AppendLine('<h2 class="section">Bilan complet &amp; avis final</h2>')
+    [void]$sb.AppendLine('<section class="carte-principale" id="bilan">')
+    [void]$sb.AppendLine('<div class="jauge"><svg viewBox="0 0 120 120">')
+    [void]$sb.AppendLine('<circle class="jauge-fond" cx="60" cy="60" r="52"/>')
+    [void]$sb.AppendLine('<circle class="jauge-valeur" id="jaugeGlobale" cx="60" cy="60" r="52" transform="rotate(-90 60 60)" style="stroke:' + $score.Couleur + ';stroke-dasharray:' + $circonf + ';stroke-dashoffset:' + $offset + '"/>')
+    [void]$sb.AppendLine('<text class="jauge-score" id="jaugeGlobaleTexte" x="60" y="62" text-anchor="middle">' + $score.Score + '</text>')
+    [void]$sb.AppendLine('<text class="jauge-max" x="60" y="80" text-anchor="middle">/ 100</text>')
+    [void]$sb.AppendLine('</svg></div>')
+    [void]$sb.AppendLine('<div class="score-txt">')
+    [void]$sb.AppendLine('<div class="libelle" id="avisLibelle" style="color:' + $score.Couleur + '">Bilan en cours…</div>')
+    [void]$sb.AppendLine('<div id="avisBox" style="background:#3b82f6">Terminez l''inspection physique ci-dessous : chaque case cochée met ce bilan à jour en direct.</div>')
+    [void]$sb.AppendLine('<div class="barres">')
+    [void]$sb.AppendLine('<div class="barre"><label>Contrôles automatiques</label><div class="piste"><div class="remplissage" id="barreAuto" style="background:' + $score.Couleur + ';width:' + $score.Score + '%"></div></div><b>' + $score.Score + '</b></div>')
+    [void]$sb.AppendLine('<div class="barre"><label>Inspection physique</label><div class="piste"><div class="remplissage" id="barreInspect" style="background:#94a3b8"></div></div><b id="valInspect">–</b></div>')
+    [void]$sb.AppendLine('<div class="barre"><label>Score global combiné</label><div class="piste"><div class="remplissage" id="barreGlobale" style="background:' + $score.Couleur + ';width:' + $score.Score + '%"></div></div><b id="valGlobale">' + $score.Score + '</b></div>')
+    [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('<ul id="raisons"></ul>')
+    [void]$sb.AppendLine('</div></section>')
+
+    [void]$sb.AppendLine('<h2 class="section">Inspection physique — cochez au fur et à mesure</h2>')
+    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin-top:-6px">Pour chaque point : cochez <b>OK</b> s''il est validé, ou <b>Problème</b> s''il est défaillant. Les cases cochées sont mémorisées dans ce navigateur et alimentent le bilan ci-dessus. Imprimez la page pour cocher au stylo.</p>')
+    [void]$sb.AppendLine('<table class="liste"><tr><th style="width:46px">OK</th><th style="width:70px">Problème</th><th style="width:160px">Zone</th><th>À vérifier</th></tr>')
     $iCase = 0
     foreach ($c in $script:ChecklistPhysique) {
-        [void]$sb.AppendLine('<tr><td><input type="checkbox" data-case="' + $iCase + '"></td><td><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '</td></tr>')
+        $poids = [int]$poidsZone[$c.Zone]
+        $classeGrav = if ($poids -ge 3) { 'g3' } elseif ($poids -eq 2) { 'g2' } else { 'g1' }
+        $libGrav = if ($poids -ge 3) { 'important' } elseif ($poids -eq 2) { 'moyen' } else { 'secondaire' }
+        [void]$sb.AppendLine('<tr id="ligne-' + $iCase + '" data-i="' + $iCase + '" data-poids="' + $poids + '"><td><input type="checkbox" class="cbox" data-role="ok" data-case="' + $iCase + '" aria-label="OK"></td><td><input type="checkbox" class="cbox" data-role="pb" data-case="' + $iCase + '" aria-label="Problème"></td><td class="zone"><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b><span class="gravpill ' + $classeGrav + '">' + $libGrav + '</span></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '</td></tr>')
         $iCase++
     }
     [void]$sb.AppendLine('</table>')
 
     [void]$sb.AppendLine('<div class="pied">')
-    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
+    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée, plus les points que vous avez vérifiés à la main. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
     if ($script:MasquerSeries) { [void]$sb.AppendLine('<p>Numéros de série masqués à la demande.</p>') }
     [void]$sb.AppendLine("<p>Généré localement par VerifPC v$($script:VersionOutil) — sans accès Internet, fichier autonome (fonctionne hors ligne).</p>")
     [void]$sb.AppendLine('</div>')
@@ -1272,12 +1317,68 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('bDeplier.addEventListener("click", function(){ ouverts = !ouverts; Array.prototype.forEach.call(document.querySelectorAll("details"), function(d){ d.open = ouverts; }); bDeplier.textContent = ouverts ? "Replier tout" : "Déplier tout"; });')
     [void]$sb.AppendLine('document.getElementById("f-imprimer").addEventListener("click", function(){ window.print(); });')
     [void]$sb.AppendLine('window.addEventListener("beforeprint", function(){ Array.prototype.forEach.call(document.querySelectorAll("details"), function(d){ d.open = true; }); });')
-    [void]$sb.AppendLine('var cases = Array.prototype.slice.call(document.querySelectorAll("input[type=checkbox][data-case]"));')
-    [void]$sb.AppendLine('function charger(){ var sauve = {}; try { sauve = JSON.parse(localStorage.getItem("verifpc-checklist") || "{}") || {}; } catch(e) {} cases.forEach(function(cb, i){ cb.checked = !!sauve[i]; }); }')
-    [void]$sb.AppendLine('function enregistrer(){ var etat = {}; cases.forEach(function(cb, i){ if (cb.checked) { etat[i] = true; } }); try { localStorage.setItem("verifpc-checklist", JSON.stringify(etat)); } catch(e) {} }')
-    [void]$sb.AppendLine('cases.forEach(function(cb){ cb.addEventListener("change", enregistrer); });')
-    [void]$sb.AppendLine('document.getElementById("f-effacer").addEventListener("click", function(){ cases.forEach(function(cb){ cb.checked = false; }); enregistrer(); });')
+    [void]$sb.AppendLine('var POIDS = [' + $poidsJs + '];')
+    [void]$sb.AppendLine('var TOTAL = ' + $totalPoids + ';')
+    [void]$sb.AppendLine('var AUTO = { score: ' + $score.Score + ', echecs: ' + $r.Echec + ', surveiller: ' + $r.Surveiller + ', indisponibles: ' + $r.Indisponible + ' };')
+    [void]$sb.AppendLine('var CIRCONF = ' + $circonf + ';')
+    [void]$sb.AppendLine('var etat = {};')
+    [void]$sb.AppendLine('var premierChargement = true;')
+    [void]$sb.AppendLine('var cases = Array.prototype.slice.call(document.querySelectorAll("input.cbox"));')
+    [void]$sb.AppendLine('var lignes = {};')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ lignes[tr.getAttribute("data-i")] = tr; });')
+    [void]$sb.AppendLine('function charger(){ var sauve = {}; try { sauve = JSON.parse(localStorage.getItem("verifpc-etat2") || "{}") || {}; } catch(e) {} etat = sauve; cases.forEach(function(cb){ var i = cb.getAttribute("data-case"); var role = cb.getAttribute("data-role"); cb.checked = (etat[i] === role); }); }')
+    [void]$sb.AppendLine('function enregistrer(){ try { localStorage.setItem("verifpc-etat2", JSON.stringify(etat)); } catch(e) {} }')
+    [void]$sb.AppendLine('function appliquerLigne(i){ var tr = lignes[i]; if (!tr) { return; } var et = etat[i]; tr.classList.remove("sweep-ok","sweep-pb","ligne-ok","ligne-pb"); if (et === "ok") { tr.classList.add("ligne-ok"); if (!premierChargement) { void tr.offsetWidth; tr.classList.add("sweep-ok"); } } else if (et === "pb") { tr.classList.add("ligne-pb"); if (!premierChargement) { void tr.offsetWidth; tr.classList.add("sweep-pb"); } } }')
+    [void]$sb.AppendLine('function majBilan(){')
+    [void]$sb.AppendLine('var ptsOk = 0, ptsPb = 0, decides = 0, pbGraves = 0, pbLegers = 0;')
+    [void]$sb.AppendLine('for (var i = 0; i < POIDS.length; i++) { var et = etat[i]; if (et === "ok") { ptsOk += POIDS[i]; decides++; } else if (et === "pb") { ptsPb += POIDS[i]; decides++; if (POIDS[i] >= 2) { pbGraves++; } else { pbLegers++; } } }')
+    [void]$sb.AppendLine('var inspect = null;')
+    [void]$sb.AppendLine('if (decides > 0) { inspect = Math.round(100 * (ptsOk - 1.5 * ptsPb) / TOTAL); if (inspect < 0) { inspect = 0; } if (inspect > 100) { inspect = 100; } }')
+    [void]$sb.AppendLine('var glob = AUTO.score;')
+    [void]$sb.AppendLine('if (inspect !== null) { glob = Math.round(0.7 * AUTO.score + 0.3 * inspect); }')
+    [void]$sb.AppendLine('var coul = "#10b981", lib = "";')
+    [void]$sb.AppendLine('if (glob < 40) { coul = "#ef4444"; lib = "Problèmes détectés"; } else if (glob < 60) { coul = "#f97316"; lib = "Prudence"; } else if (glob < 75) { coul = "#f59e0b"; lib = "Points à vérifier"; } else if (glob < 90) { coul = "#22c55e"; lib = "Bon état apparent"; } else { lib = "Excellent état apparent"; }')
+    [void]$sb.AppendLine('var jg = document.getElementById("jaugeGlobale");')
+    [void]$sb.AppendLine('jg.style.stroke = coul; jg.style.strokeDashoffset = Math.round(CIRCONF * (1 - glob / 100) * 10) / 10;')
+    [void]$sb.AppendLine('document.getElementById("jaugeGlobaleTexte").textContent = glob;')
+    [void]$sb.AppendLine('document.getElementById("barreGlobale").style.width = glob + "%"; document.getElementById("barreGlobale").style.backgroundColor = coul;')
+    [void]$sb.AppendLine('document.getElementById("valGlobale").textContent = glob;')
+    [void]$sb.AppendLine('var bi = document.getElementById("barreInspect");')
+    [void]$sb.AppendLine('if (inspect === null) { bi.style.width = "0%"; bi.style.backgroundColor = "#94a3b8"; document.getElementById("valInspect").textContent = "–"; }')
+    [void]$sb.AppendLine('else { bi.style.width = inspect + "%"; bi.style.backgroundColor = (inspect >= 80 ? "#10b981" : (inspect >= 50 ? "#f59e0b" : "#ef4444")); document.getElementById("valInspect").textContent = inspect; }')
+    [void]$sb.AppendLine('var avis, coulAvis;')
+    [void]$sb.AppendLine('if (pbGraves > 0 || AUTO.echecs > 0) { avis = "À éviter en l''état — exiger une réparation ou renoncer à l''achat"; coulAvis = "#ef4444"; }')
+    [void]$sb.AppendLine('else if (pbLegers > 0 || (AUTO.surveiller > 0 && decides < POIDS.length)) { avis = "À négocier — demander une réparation ou une baisse du prix"; coulAvis = "#f59e0b"; }')
+    [void]$sb.AppendLine('else if (decides === POIDS.length && ptsPb === 0) { avis = "Bon candidat à l''achat — inspection complète sans anomalie"; coulAvis = "#10b981"; }')
+    [void]$sb.AppendLine('else { avis = "Bilan provisoire — terminez l''inspection physique pour l''avis final"; coulAvis = "#3b82f6"; }')
+    [void]$sb.AppendLine('var box = document.getElementById("avisBox");')
+    [void]$sb.AppendLine('box.textContent = avis; box.style.backgroundColor = coulAvis;')
+    [void]$sb.AppendLine('document.getElementById("avisLibelle").textContent = lib; document.getElementById("avisLibelle").style.color = coul;')
+    [void]$sb.AppendLine('var raisons = [];')
+    [void]$sb.AppendLine('if (AUTO.echecs > 0) { raisons.push("✖ " + AUTO.echecs + " échec(s) automatique(s) — voir les cartes rouges"); }')
+    [void]$sb.AppendLine('if (AUTO.surveiller > 0) { raisons.push("⚠ " + AUTO.surveiller + " point(s) à surveiller selon Windows"); }')
+    [void]$sb.AppendLine('if (pbGraves > 0) { raisons.push("✕ " + pbGraves + " problème(s) sérieux constaté(s) à l''inspection"); }')
+    [void]$sb.AppendLine('if (pbLegers > 0) { raisons.push("• " + pbLegers + " anomalie(s) secondaire(s) constatée(s)"); }')
+    [void]$sb.AppendLine('var restants = POIDS.length - decides;')
+    [void]$sb.AppendLine('if (restants > 0 && decides > 0) { raisons.push("• " + restants + " point(s) pas encore vérifié(s)"); }')
+    [void]$sb.AppendLine('if (AUTO.indisponibles > 0) { raisons.push("○ " + AUTO.indisponibles + " information(s) indisponible(s) — pas une panne"); }')
+    [void]$sb.AppendLine('if (restants === 0 && ptsPb === 0 && AUTO.echecs === 0) { raisons.unshift("✔ Inspection physique complète, sans anomalie constatée"); }')
+    [void]$sb.AppendLine('var ul = document.getElementById("raisons"); ul.innerHTML = "";')
+    [void]$sb.AppendLine('raisons.forEach(function(t){ var li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });')
+    [void]$sb.AppendLine('}')
+    [void]$sb.AppendLine('cases.forEach(function(cb){')
+    [void]$sb.AppendLine('cb.addEventListener("change", function(){')
+    [void]$sb.AppendLine('var i = cb.getAttribute("data-case"); var role = cb.getAttribute("data-role");')
+    [void]$sb.AppendLine('if (cb.checked) { etat[i] = role; } else { if (etat[i] === role) { delete etat[i]; } }')
+    [void]$sb.AppendLine('cases.forEach(function(a){ if (a.getAttribute("data-case") === i) { a.checked = (etat[i] === a.getAttribute("data-role")); } });')
+    [void]$sb.AppendLine('appliquerLigne(i); enregistrer(); majBilan();')
+    [void]$sb.AppendLine('});')
+    [void]$sb.AppendLine('});')
     [void]$sb.AppendLine('charger();')
+    [void]$sb.AppendLine('cases.forEach(function(cb){ cb.checked = (etat[cb.getAttribute("data-case")] === cb.getAttribute("data-role")); });')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ appliquerLigne(tr.getAttribute("data-i")); });')
+    [void]$sb.AppendLine('majBilan();')
+    [void]$sb.AppendLine('premierChargement = false;')
     [void]$sb.AppendLine('})();')
     [void]$sb.AppendLine('</script>')
     [void]$sb.AppendLine('</body></html>')

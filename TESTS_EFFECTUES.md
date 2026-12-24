@@ -76,3 +76,24 @@ Un utilisateur a exécuté VerifPC 1.0.0 sur un vrai PC Windows 10/11 :
   navigateur correctement consignée au journal).
 - **Reste à valider sur un vrai PC Windows** : rendu de la nouvelle fenêtre WPF, ouverture
   automatique du navigateur (dépend du navigateur par défaut), rendu du rapport.
+
+## Mise à jour 1.2.0 — bilan vivant, cases animées et avis final
+
+- **Cases de check-list à double état** : pour chaque point, deux cases animées — **OK** (verte)
+  ou **Problème** (rouge), mutuellement exclusives. Animation : « pop » de la case + tracé du
+  symbole, puis **balayage lumineux** de toute la ligne (vert ou rouge) — le remplissage lumineux
+  demandé.
+- **Chaque ligne a un poids** (important / moyen / secondaire) affiché par une pastille.
+- **Panneau « Bilan complet & avis final »** recalculé **en direct** à chaque case cochée :
+  - barres de progression : score automatique (fixe), score d'inspection (live), score global
+    combiné (70 % automatique + 30 % inspection) ;
+  - jauge circulaire et libellé mis à jour instantanément ;
+  - **avis d'achat final** : « Bon candidat à l'achat » / « À négocier » / « À éviter en l'état » /
+    « Bilan provisoire », avec la liste des raisons qui le justifient.
+- État mémorisé dans le navigateur (localStorage) et restauré à la réouverture.
+- Tests exécutés : syntaxe OK ; génération vérifiée (1 panneau bilan, 13 cases OK + 13 Problème,
+  13 pastilles de poids, jauge globale, POIDS=[3,2,2,2,3,1,1,3,3,1,2,1,3], TOTAL=27) ;
+  **règles d'avis validées par exécution JavaScript** (Node.js) sur 6 scénarios : rien coché →
+  provisoire ou à négocier selon les signaux Windows ; tout vérifié OK → bon candidat ; problème
+  majeur ou échec automatique → à éviter ; anomalie légère → à négocier.
+- Reste à valider sur un vrai PC : rendu des animations (navigateur), impression.

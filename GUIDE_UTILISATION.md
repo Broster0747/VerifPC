@@ -47,7 +47,12 @@ ligne :
 - **jauge de score global** (0-100) avec verdict en un coup d'œil et tuiles de compteurs colorées ;
 - **filtres** : « Alertes seulement », **recherche plein texte**, déplier/replier tous les détails ;
 - chaque contrôle est une **carte** colorée selon son statut, avec son détail technique repliable ;
-- la **check-list physique** est cochable à l'écran et **mémorisée** dans le navigateur ;
+- la **check-list physique** est cochable à l'écran (cases **OK / Problème** animées, la ligne
+  se remplit de lumière et devient verte quand un point est validé) et **mémorisée** dans le
+  navigateur ;
+- le panneau **« Bilan complet & avis final »** se met à jour **en direct** avec vos cases : score
+  d'inspection, score global combiné (70 % automatique + 30 % inspection) et **avis d'achat**
+  (bon candidat / à négocier / à éviter) avec ses raisons ;
 - bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression).
 
 En bas de la fenêtre, les boutons permettent en plus :
