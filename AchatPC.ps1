@@ -2050,30 +2050,36 @@ try {
         })
     }
 
-    $script:VueResultats = [System.ComponentModel.ICollectionView]::GetDefaultView($script:CollectionResultats)
-    $script:ListeResultats.ItemsSource = $script:VueResultats
-    $script:VueResultats.Filter = {
-        param($item)
-        try {
-            $filtre = 'Tous'
-            if ($script:ChoixFiltre.SelectedItem) { $filtre = [string]$script:ChoixFiltre.SelectedItem.Content }
-            $q = ''
-            try { $q = $script:Recherche.Text.Trim().ToLowerInvariant() } catch { }
-            $okFiltre = switch ($filtre) {
-                'À surveiller'  { $item.Cle -eq 'Surveiller' }
-                'Problèmes'     { $item.Cle -eq 'Echec' }
-                'Indisponibles' { @('Indisponible', 'DroitsRequis') -contains $item.Cle }
-                default         { $true }
-            }
-            $okRecherche = $true
-            if ($q) {
-                $okRecherche = ([string]$item.Nom).ToLowerInvariant().Contains($q) -or ([string]$item.Resume).ToLowerInvariant().Contains($q)
-            }
-            return ($okFiltre -and $okRecherche)
-        } catch { return $true }
+    try {
+        $script:VueResultats = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:CollectionResultats)
+        $script:ListeResultats.ItemsSource = $script:VueResultats
+        $script:VueResultats.Filter = {
+            param($item)
+            try {
+                $filtre = 'Tous'
+                if ($script:ChoixFiltre.SelectedItem) { $filtre = [string]$script:ChoixFiltre.SelectedItem.Content }
+                $q = ''
+                try { $q = $script:Recherche.Text.Trim().ToLowerInvariant() } catch { }
+                $okFiltre = switch ($filtre) {
+                    'À surveiller'  { $item.Cle -eq 'Surveiller' }
+                    'Problèmes'     { $item.Cle -eq 'Echec' }
+                    'Indisponibles' { @('Indisponible', 'DroitsRequis') -contains $item.Cle }
+                    default         { $true }
+                }
+                $okRecherche = $true
+                if ($q) {
+                    $okRecherche = ([string]$item.Nom).ToLowerInvariant().Contains($q) -or ([string]$item.Resume).ToLowerInvariant().Contains($q)
+                }
+                return ($okFiltre -and $okRecherche)
+            } catch { return $true }
+        }
+        $script:ChoixFiltre.Add_SelectionChanged({ try { $script:VueResultats.Refresh() } catch { } })
+        $script:Recherche.Add_TextChanged({ try { $script:VueResultats.Refresh() } catch { } })
+    } catch {
+        Write-Journal -Source 'Interface (filtres)' -Message $_.Exception.Message
+        $script:ListeResultats.ItemsSource = $script:CollectionResultats
+        $script:VueResultats = $null
     }
-    $script:ChoixFiltre.Add_SelectionChanged({ try { $script:VueResultats.Refresh() } catch { } })
-    $script:Recherche.Add_TextChanged({ try { $script:VueResultats.Refresh() } catch { } })
 
     if (-not $script:ResumeMachine) { $script:ResumeMachine = $env:COMPUTERNAME }
     $script:TexteMachine.Text = "Machine contrôlée : $($script:ResumeMachine)"
