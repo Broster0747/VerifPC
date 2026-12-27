@@ -1,12 +1,15 @@
-VERIFPC - Verification de l'etat general d'un PC avant achat
+ACHATPC - Verification de l'etat general d'un PC avant achat
 =============================================================
 
 DEMARRAGE RAPIDE
 1. Copier TOUT ce dossier sur une cle USB (ou sur le PC a examiner).
-2. Double-cliquer sur :  LANCER_VerifPC.cmd
-3. Attendre la fin des controles, lire le resume, cliquer sur les
-   lignes pour le detail.
-4. Enregistrer un rapport (TXT ou HTML) avec les boutons du bas.
+2. Double-cliquer sur :  LANCER_AchatPC.cmd
+3. Attendre la fin des controles : le rapport HTML s'ouvre tout
+   seul dans le navigateur, avec l'ETAT GENERAL en 5 niveaux
+   (score /100), la fiche technique et l'avis d'achat final.
+4. Cocher l'inspection physique dans le rapport : le bilan et
+   l'avis se mettent a jour en direct. Enregistrer un rapport
+   (TXT ou HTML) avec les boutons du bas si besoin.
 
 IMPORTANT
 - Aucune installation, aucun acces Internet, aucun droit
@@ -16,13 +19,13 @@ IMPORTANT
   "Informations complementaires" puis "Executer quand meme".
 
 FICHIERS
-- LANCER_VerifPC.cmd ......... le lanceur a double-cliquer
-- VerifPC.ps1 ................ le programme
+- LANCER_AchatPC.cmd ......... le lanceur a double-cliquer
+- AchatPC.ps1 ................ le programme
 - GUIDE_UTILISATION.md ....... guide pas a pas
 - LIMITES_ET_STATUTS.md ...... signification des statuts et
                                limites de chaque controle
 - TESTS_EFFECTUES.md ......... tests realises pendant la creation
 
-VerifPC est informatif : il ne certifie pas l'etat de la machine
+AchatPC est informatif : il ne certifie pas l'etat de la machine
 et ne garantit pas l'absence de defaut. Terminez toujours par
 l'inspection physique fournie dans le rapport.

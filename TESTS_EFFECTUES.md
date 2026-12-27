@@ -1,10 +1,39 @@
-# VerifPC — Tests réellement effectués pendant la création
+# AchatPC — Tests réellement effectués pendant la création
 
 L'outil a été développé dans un environnement Linux qui **ne dispose pas de Windows ni d'interface
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
-## Tests exécutés réellement
+## Version 2.0.0 — tests ajoutés
+
+1. **Validation de syntaxe** du script complet (analyseur PowerShell 7.4) : aucune erreur.
+2. **Calcul de l'état général (`Get-EtatGeneral`) testé unitairement** sur 10 scénarios :
+   tout réussi → Très bon 100/100 ; 1 à surveiller → Très bon 92/100 ; 5 à surveiller → Bon 68/100 ;
+   1 échec → Acceptable (plafonné depuis 75/100) ; 2 échecs → Mauvais ; 3 échecs → Très mauvais ;
+   indisponibles nombreux → jamais pénalisés + mention « évaluation incomplète ». Tous conformes.
+3. **Logique du rapport HTML testée par un harnais DOM (Node.js)** exécutant le vrai JavaScript du
+   rapport généré, avec 13 scénarios cochés :
+   - exclusivité OK / Problème / Sans objet par ligne (une seule case cochable) ;
+   - tout OK → avis « Bon candidat à l'achat », progression « 13 points vérifiés sur 13 » ;
+   - écran en problème (poids 3) → avis « À éviter » ;
+   - anomalie légère seule (poids 1) → avis « À négocier » ;
+   - tout « Sans objet » → aucun plantage, score cohérent ;
+   - décochage → retour au « Bilan provisoire » ;
+   - mémorisation localStorage des 13 points et des notes ;
+   - prix + devise saisis → repris dans les raisons du bilan.
+   Résultat : **tous les scénarios passent** (au passage, deux défauts de logique d'avis ont été
+   trouvés et corrigés grâce à ce harnais).
+4. **Nouveau rapport HTML (`-AutoTest`)** vérifié structurellement : jauge double, fiche technique
+   alimentée, 39 cases (13 zones × 3 états), poids `[3,2,2,2,2,3,2,1,1,1,3,3,2]` (total 27),
+   9 devises, échappement CSS des cases corrigé (`content:"\2715"`), bouton effacer avec confirmation.
+5. **Mode `-SansInterface` retesté** dans l'environnement très dégradé (sans Windows, sans WMI) :
+   code de sortie 0, stderr vide, 11 contrôles retombés proprement sur Indisponible/Échec,
+   rapport HTML automatique créé à côté du logiciel.
+6. **Fenêtre WPF** : nouveau code (bandeau état général, filtres, recherche, fiche, boutons
+   d'ouverture) validé à l'analyse syntaxique uniquement — **le rendu visuel réel reste à confirmer
+   sur un vrai PC Windows** (voir limites ci-dessous).
+
+## Tests de la version initiale (1.0 à 1.2)
 
 1. **Validation de syntaxe complète** du script avec le moteur PowerShell 7.4 (même analyseur de
    syntaxe que PowerShell 5.1) : aucune erreur, aucun avertissement.
@@ -46,7 +75,7 @@ une machine réelle, le bouton « Journal de diagnostic » montre exactement ce 
 
 ## Mise à jour 1.0.1 — retour de test sur une vraie machine Windows
 
-Un utilisateur a exécuté VerifPC 1.0.0 sur un vrai PC Windows 10/11 :
+Un utilisateur a exécuté AchatPC 1.0.0 sur un vrai PC Windows 10/11 :
 
 - ✅ Le lanceur, l'affichage des erreurs et la création du journal de diagnostic
   ont fonctionné comme prévu.
