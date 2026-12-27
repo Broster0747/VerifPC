@@ -1,23 +1,23 @@
-# VerifPC — Guide d'utilisation
+# AchatPC — Guide d'utilisation
 
-**VerifPC** est un petit outil portable, en français, qui fonctionne **hors ligne**, **sans installation**
+**AchatPC** est un petit outil portable, en français, qui fonctionne **hors ligne**, **sans installation**
 et **sans droits administrateur** pour les contrôles ordinaires. Il aide à vérifier l'état général d'un PC
 **avant de l'acheter** (occasion ou reconditionné).
 
-> VerifPC est informatif : il ne certifie pas la machine et ne garantit pas l'absence de défaut.
+> AchatPC est informatif : il ne certifie pas la machine et ne garantit pas l'absence de défaut.
 
 ---
 
 ## 1. Démarrage (30 secondes)
 
-1. Copiez **tout le dossier `VerifPC`** (tous les fichiers) sur une clé USB, ou directement sur le PC à examiner.
+1. Copiez **tout le dossier `AchatPC`** (tous les fichiers) sur une clé USB, ou directement sur le PC à examiner.
 2. Branchez la clé sur le PC à examiner et allumez le PC.
-3. Double-cliquez sur **`LANCER_VerifPC.cmd`**.
+3. Double-cliquez sur **`LANCER_AchatPC.cmd`**.
 4. Une fenêtre s'ouvre : les contrôles défilent (quelques secondes à quelques dizaines de secondes).
 5. Lisez le résumé global, puis cliquez sur chaque ligne pour voir le détail.
 
 Si une fenêtre d'avertissement « Windows a protégé votre ordinateur » (SmartScreen) apparaît :
-cliquez sur **Informations complémentaires** puis **Exécuter quand même**. VerifPC ne contient aucun
+cliquez sur **Informations complémentaires** puis **Exécuter quand même**. AchatPC ne contient aucun
 programme inconnu : c'est un simple script utilisant Windows PowerShell, déjà présent dans Windows.
 
 Aucune installation, aucun redémarrage, aucune modification du PC : vous pouvez retirer la clé à tout
@@ -39,30 +39,43 @@ Chaque alerte indique **ce qu'elle signifie**, sa **gravité** et **quoi vérifi
 
 ## 3. Le rapport, automatique et interactif
 
-**Dès la fin des contrôles, VerifPC génère automatiquement un rapport HTML et l'ouvre dans votre
-navigateur** (enregistré à côté du logiciel ; si la clé USB est en lecture seule, il est placé dans
-le dossier temporaire de Windows). Ce rapport est un **tableau de bord interactif**, utilisable hors
-ligne :
+**Dès la fin des contrôles, AchatPC génère automatiquement un rapport HTML et l'ouvre dans votre
+navigateur** (enregistré à côté du logiciel, nommé `Rapport_AchatPC_date_heure.html` ; si la clé USB
+est en lecture seule, il est placé dans le dossier temporaire de Windows). Ce rapport est un
+**tableau de bord interactif**, utilisable hors ligne :
 
-- **jauge de score global** (0-100) avec verdict en un coup d'œil et tuiles de compteurs colorées ;
+- **état général en 5 niveaux** affiché en grand (Très mauvais → Mauvais → Acceptable → Bon →
+  Très bon) avec **jauge de score** (0-100) et **tuiles de compteurs** colorées ;
 - **filtres** : « Alertes seulement », **recherche plein texte**, déplier/replier tous les détails ;
 - chaque contrôle est une **carte** colorée selon son statut, avec son détail technique repliable ;
-- la **check-list physique** est cochable à l'écran (cases **OK / Problème** animées, la ligne
-  se remplit de lumière et devient verte quand un point est validé) et **mémorisée** dans le
-  navigateur ;
+- la **fiche technique compacte** (marque, modèle, processeur, RAM, stockage, graphique, batterie,
+  système) avec un bouton **« Copier la fiche »** — pratique pour préparer une annonce ou comparer
+  plusieurs PC ;
+- un **dossier d'achat facultatif** : **prix demandé, devise** (€, $, £, CHF, DH, DA, DT, FCFA…),
+  vendeur et commentaire — tout reste dans votre navigateur, rien n'est transmis ;
+- la **check-list physique** est cochable à l'écran avec **trois cases par ligne** : **OK** (la ligne
+  se remplit d'une lumière verte animée), **Problème** (croix rouge) et **Sans objet**, plus une
+  **note facultative** par point ; tout est **mémorisé** dans le navigateur ;
 - le panneau **« Bilan complet & avis final »** se met à jour **en direct** avec vos cases : score
-  d'inspection, score global combiné (70 % automatique + 30 % inspection) et **avis d'achat**
-  (bon candidat / à négocier / à éviter) avec ses raisons ;
-- bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression).
+  d'inspection, score global combiné (70 % automatique + 30 % inspection), **avis d'achat final**
+  (Bon candidat / À négocier / À éviter / Bilan provisoire) et la liste des raisons qui l'expliquent ;
+- un bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression ; utilisez
+  « Enregistrer en PDF » de votre navigateur si besoin).
 
 En bas de la fenêtre, les boutons permettent en plus :
 
 - **Enregistrer le rapport TXT** — rapport lisible dans le Bloc-notes.
 - **Enregistrer le rapport HTML** — rapport coloré, imprimable, avec la liste de contrôle physique.
+- **Ouvrir le rapport / Ouvrir le dossier** — rouvrez le dernier rapport ou son dossier.
+- **Copier la fiche technique** — copie les caractéristiques principales dans le presse-papiers.
 - **Rapport batterie détaillé** — génère le rapport officiel de Windows (puissance d'origine, capacité
   actuelle, historique d'utilisation), à ouvrir dans un navigateur.
 - **Inspection physique** — liste de contrôle à faire à la main (écran, clavier, ports, etc.).
 - **Journal de diagnostic** — détail technique de ce qui n'a pas pu être lu, utile si vous demandez de l'aide.
+
+La fenêtre principale affiche aussi en haut **l'état général avec son score**, un **résumé
+« Points à vérifier »** (les alertes les plus importantes) et des **filtres + recherche** dans la
+liste des contrôles (Tous / À surveiller / Problèmes / Indisponibles).
 
 Par défaut, la boîte de dialogue propose d'enregistrer **à côté du logiciel** (par exemple sur la clé USB).
 Vous pouvez choisir n'importe quel dossier. Les numéros de série sont **masqués par défaut** ; décochez la
@@ -71,33 +84,37 @@ case « Masquer les numéros de série » si vous souhaitez les faire apparaîtr
 ## 4. Contrôles nécessitant l'administrateur (facultatif)
 
 Trois informations demandent des droits élevés sur certaines machines : **activation de Windows**,
-**Secure Boot**, **chiffrement BitLocker** et **détails SMART avancés des disques**. VerifPC les signale
+**Secure Boot**, **chiffrement BitLocker** et **détails SMART avancés des disques**. AchatPC les signale
 par le statut violet « Droits requis » et poursuit tous les autres contrôles. Si vous le souhaitez,
 cliquez sur **« Relancer en administrateur »** (une confirmation Windows s'affiche). Ce n'est pas obligatoire.
 
 ## 5. Inspection physique (indispensable)
 
-Beaucoup de défauts d'occasion ne se voient pas dans Windows : VerifPC fournit donc une **liste de contrôle
-physique** à cocher devant le vendeur : écran, charnières, clavier, pavé tactile, ports, caméra, haut-parleurs,
-ventilateurs, chargeur, châssis. Elle est incluse dans le rapport HTML imprimable et accessible via le bouton
-« Inspection physique ».
+Beaucoup de défauts d'occasion ne se voient pas dans Windows : AchatPC fournit donc une **liste de
+contrôle physique** de 13 points à cocher devant le vendeur, chacun avec sa case **OK**, **Problème**
+ou **Sans objet** et une note facultative : écran, châssis, charnières, clavier, pavé tactile, ports
+USB, sortie vidéo, audio, webcam, microphone, ventilation, chargeur, batterie. Cochez-la directement
+dans le rapport HTML : le **bilan et l'avis d'achat final se recalculent en direct**, et « 7 points
+vérifiés sur 13 » s'affiche en haut du tableau. Les points les plus importants (écran, ports,
+ventilation, chargeur) pèsent plus lourd dans le score que les points secondaires.
 
 ## 6. En cas de problème
 
-- Si la fenêtre ne s'ouvre pas : ouvrez `LANCER_VerifPC.cmd`, un message explique l'erreur et la fenêtre reste ouverte.
+- Si la fenêtre ne s'ouvre pas : ouvrez `LANCER_AchatPC.cmd`, un message explique l'erreur et la fenêtre reste ouverte.
 - Si un contrôle échoue : le bouton **Journal de diagnostic** montre ce qui s'est passé, sans jargon inutile.
 - Vous pouvez aussi lancer le mode console : ouvrez PowerShell dans le dossier et exécutez
-  `powershell -NoProfile -ExecutionPolicy Bypass -File .\VerifPC.ps1 -SansInterface`.
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\AchatPC.ps1 -SansInterface`.
 
 ## 7. Fichiers du dossier
 
 | Fichier | Rôle |
 |---|---|
-| `LANCER_VerifPC.cmd` | Le lanceur à double-cliquer. |
-| `VerifPC.ps1` | Le programme lui-même (ne pas modifier). |
+| `LANCER_AchatPC.cmd` | Le lanceur à double-cliquer. |
+| `LANCER_VerifPC.cmd` | Ancien lanceur, conservé par compatibilité : il lance aussi AchatPC. |
+| `AchatPC.ps1` | Le programme lui-même (ne pas modifier). |
 | `LIRE_MOI.txt` | Démarrage rapide en 3 lignes. |
 | `GUIDE_UTILISATION.md` | Ce guide. |
 | `LIMITES_ET_STATUTS.md` | Ce que Windows permet (ou non) de lire, détail des statuts. |
 | `TESTS_EFFECTUES.md` | Les tests réellement effectués pendant la création. |
 
-VerifPC n'accède pas à Internet, n'installe rien, ne modifie rien au système et ne supprime aucune donnée.
+AchatPC n'accède pas à Internet, n'installe rien, ne modifie rien au système et ne supprime aucune donnée.
