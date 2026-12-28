@@ -4,7 +4,37 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
-## Version 2.0.0 — tests ajoutés
+## Version 3.0.0 — tests ajoutés
+
+1. **Validation de syntaxe** complète (analyseur PowerShell 7.4) et **XAML de la fenêtre principale
+   vérifié XML bien formé**.
+2. **Multi-composants** :
+   - **batteries multiples** testées avec un faux `powercfg` renvoyant un rapport XML à 2 blocs :
+     agrégation correcte (capacités sommées, santé globale 70 %), détails par bloc (id, cycles,
+     numéro de série masqué), alerte d'usure déclenchée ; PC fixe sans batterie → « normal » ;
+   - l'AutoTest inclut désormais une machine avec **2 GPU (Intel + NVIDIA MX150), 2 disques
+     (NVMe + HDD), 2 batteries et 2 écrans** : le rapport HTML les affiche tous ;
+   - RAM : affichage du nombre d'**emplacements occupés** (Win32_PhysicalMemoryArray) ; disques,
+     GPU, adaptateurs réseau, périphériques en anomalie : boucles existantes revérifiées.
+3. **Curseurs d'inspection 1–5** : **22 scénarios JS exécutés sur le vrai script du rapport**
+   (harnais DOM Node.js) — tout à 5 → « Bon candidat » (score combiné 94) ; écran (poids 3) à 1 →
+   « À éviter » ; anomalie légère → « À négocier » ; tout à 3 → « À négocier » ; tout à 0 →
+   « Bilan provisoire » avec mémorisation vidée ; persistance des évaluations ; progression.
+4. **Estimation de prix** : CPU testés sur 4 classes (i5-1235U → tier A, i5-8250U → tier B,
+   Celeron → entrée de gamme, Ryzen 5 5500U → tier B) ; valeur indicative calculée à 574 (égal à
+   la somme attendue des postes), fourchette ±15 %, verdicts BON PRIX (450) / À NÉGOCIER (550) /
+   TROP CHER (900) corrects.
+5. **Test clavier** : fenêtre WPF construite dynamiquement (aucun XAML à échouer), détection
+   AZERTY/QWERTY, touche → bouton vert via KeyDown (avec gestion Alt via SystemKey) — logique
+   revue ; **le rendu réel reste à valider sur un vrai PC Windows**.
+6. **Avis IA (en ligne)** : code revu pour PowerShell 5.1 (Invoke-RestMethod, clé jamais en dur,
+   mémorisation locale optionnelle, erreurs réseau/401 traduites en français). **L'appel réel
+   nécessite Internet et une clé gratuite personnelle : à tester chez vous.**
+7. **Mode `-SansInterface`** en environnement très dégradé : code de sortie 0, stderr vide, 11
+   contrôles propres, rapport HTML automatique généré.
+8. **Regressions v2** : les tests d'état général (7 scénarios) et les 22 tests JS v3 passent.
+
+## Version 2.0.0
 
 1. **Validation de syntaxe** du script complet (analyseur PowerShell 7.4) : aucune erreur.
 2. **Calcul de l'état général (`Get-EtatGeneral`) testé unitairement** sur 10 scénarios :

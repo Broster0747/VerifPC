@@ -7,9 +7,19 @@ DEMARRAGE RAPIDE
 3. Attendre la fin des controles : le rapport HTML s'ouvre tout
    seul dans le navigateur, avec l'ETAT GENERAL en 5 niveaux
    (score /100), la fiche technique et l'avis d'achat final.
-4. Cocher l'inspection physique dans le rapport : le bilan et
-   l'avis se mettent a jour en direct. Enregistrer un rapport
-   (TXT ou HTML) avec les boutons du bas si besoin.
+4. Evaluator chaque point de l'inspection physique avec le
+   CURSEUR de 1 a 5 : le bilan et l'avis se recalculent en direct.
+5. Saisir le prix demande et les reparations eventuelles :
+   AchatPC calcule un PRIX D'ACHAT RAISONNABLE conseille.
+6. Enregistrer un rapport (TXT ou HTML) avec les boutons du bas
+   si besoin.
+
+NOUVEAUTES v3
+- Test du clavier a l'ecran : chaque touce physique pressee
+  devient verte (bouton "Tester le clavier").
+- Avis IA facultatif (bouton dedie, n'utilise Internet QUE sur
+  votre clic, avec votre cle API gratuite personnelle).
+- Estimation de valeur et prix conseille avec reparations.
 
 IMPORTANT
 - Aucune installation, aucun acces Internet, aucun droit

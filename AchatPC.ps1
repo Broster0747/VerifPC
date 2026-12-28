@@ -21,11 +21,13 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil    = '2.0.0'
+$script:VersionOutil    = '3.0.0'
 $script:Journal         = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries   = $true
 $script:DernierRapport  = $null
 $script:FicheTech       = @{}
+$script:SpecsTechniques = @{}
+$script:AvisIA          = $null
 $script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
 
 # ------------------------------------------------------------------ statuts --
@@ -282,6 +284,7 @@ function Get-ControleProcesseur {
     $c = $cpus[0]
     $nom = if ($c.Name) { ($c.Name -replace '\s+', ' ').Trim() } else { '(nom non communiqué)' }
     $script:FicheTech['Processeur'] = $nom
+    $script:SpecsTechniques['cpu'] = $nom
     $freqTxt = 'fréquence non communiquée'
     if ($c.MaxClockSpeed) {
         $freqTxt = '{0:N1} GHz (fréquence maximale)' -f ([double]$c.MaxClockSpeed / 1000)
@@ -377,6 +380,15 @@ function Get-ControleMemoire {
 
     $resume = '{0} — {1} module(s)' -f $totalTxt, $mods.Count
     $script:FicheTech['Mémoire (RAM)'] = $totalTxt
+    $script:SpecsTechniques['ramGo'] = [int][math]::Round($totalGo)
+    try {
+        $slots = @($arrays | Where-Object { $_.PSObject.Properties['MemoryDevices'] -and $_.MemoryDevices } | Select-Object -First 1)
+        if ($slots.Count -gt 0 -and [int]$slots[0].MemoryDevices -gt 0) {
+            $occupe = '{0} sur {1} emplacement(s) occupé(s)' -f $mods.Count, [int]$slots[0].MemoryDevices
+            $lignes.Add("Emplacements mémoire : $occupe")
+            $script:FicheTech['Mémoire (RAM)'] = '{0} ({1})' -f $totalTxt, $occupe
+        }
+    } catch { }
     return (New-Resultat -Nom 'Mémoire vive (RAM)' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
 }
 
@@ -499,6 +511,14 @@ function Get-ControleStockage {
         $resume = '{0} disque(s) : {1}' -f $disques.Count, ($types -join ', ')
     }
     $script:FicheTech['Stockage'] = ('{0} — {1}' -f $resume, (($disques | ForEach-Object { '{0} ({1})' -f $_.Model, (Format-Taille $_.Size) }) -join ' ; '))
+    try {
+        $totalGo = [math]::Round((($disques | Where-Object { $_.Size } | Measure-Object -Property Size -Sum).Sum) / 1GB)
+        $script:SpecsTechniques['stockageGo'] = [int]$totalGo
+        $typesBas = @($phys | ForEach-Object { $bus = [string]$_.BusType; $mt = [string]$_.MediaType; if ($bus -eq 'NVMe') { 'NVMe' } elseif ($mt -eq 'SSD') { 'SSD' } elseif ($mt -eq 'HDD') { 'HDD' } } | Select-Object -Unique)
+        if ($typesBas -contains 'NVMe') { $script:SpecsTechniques['stockageType'] = 'NVMe' }
+        elseif ($typesBas -contains 'SSD') { $script:SpecsTechniques['stockageType'] = 'SSD' }
+        elseif ($typesBas -contains 'HDD') { $script:SpecsTechniques['stockageType'] = 'HDD' }
+    } catch { }
 
     return (New-Resultat -Nom 'Stockage' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
 }
@@ -509,17 +529,14 @@ function Get-ControleBatterie {
     $batts     = @(Get-CimSafe "SELECT EstimatedChargeRemaining, BatteryStatus, EstimatedRunTime, DesignVoltage, FullChargeCapacity FROM Win32_Battery")
     $portBatts = @(Get-CimSafe "SELECT DesignCapacity, FullChargeCapacity, DesignVoltage, Chemistry FROM Win32_PortableBattery")
 
-    if ($typeMachine -eq 'bureau' -and $batts.Count -eq 0) {
+    if ($typeMachine -eq 'bureau' -and $batts.Count -eq 0 -and $portBatts.Count -eq 0) {
         return (New-Resultat -Nom 'Batterie' -Statut 'Indisponible' -Resume 'PC de type bureau : pas de batterie (normal).' `
             -Texte "Cette machine a été identifiée comme un PC fixe. Elle ne possède normalement pas de batterie : l'absence de batterie n'est donc pas une anomalie." `
             -Alertes @())
     }
 
-    # --- Rapport batterie détaillé de Windows (powercfg) ---
-    $capDesign = $null
-    $capReelle = $null
-    $cycles    = $null
-    $serieBat  = $null
+    # --- Rapport batterie détaillé de Windows (powercfg) : TOUTES les batteries ---
+    $batteriesXml = New-Object System.Collections.Generic.List[object]
     $sourceRapport = ''
     $xmlPath = Join-Path ([System.IO.Path]::GetTempPath()) 'achatpc_batterie.xml'
     try {
@@ -539,11 +556,18 @@ function Get-ControleBatterie {
                 $fCap = & $get 'FullChargeCapacity'
                 $cyc  = & $get 'CycleCount'
                 $sNb  = & $get 'SerialNumber'
-                if ($dCap) { $capDesign = [double]($dCap -replace '[^\d]', '') }
-                if ($fCap) { $capReelle = [double]($fCap -replace '[^\d]', '') }
-                if ($cyc)  { $cycles    = [int]($cyc  -replace '[^\d]', '') }
-                if ($sNb)  { $serieBat  = $sNb.Trim() }
-                if ($capDesign -and $capReelle) { break }
+                $idBat = $null
+                $nId = $n.SelectNodes("./*[local-name()='Id']")
+                if ($nId.Count -gt 0) { $idBat = $nId[0].InnerText }
+                if ($dCap -or $fCap) {
+                    $batteriesXml.Add([pscustomobject]@{
+                        Design = if ($dCap) { [double]($dCap -replace '[^\d]', '') } else { $null }
+                        Reelle = if ($fCap) { [double]($fCap -replace '[^\d]', '') } else { $null }
+                        Cycles = if ($cyc)  { [int]($cyc  -replace '[^\d]', '') } else { $null }
+                        Serie  = if ($sNb)  { $sNb.Trim() } else { $null }
+                        Id     = $idBat
+                    })
+                }
             }
             $sourceRapport = 'Rapport batterie Windows (powercfg)'
         } else {
@@ -555,15 +579,24 @@ function Get-ControleBatterie {
         Write-Journal -Source 'Batterie (powercfg)' -Message $_.Exception.Message
     }
 
-    if (-not $capDesign -and $portBatts.Count -gt 0) {
-        if ($portBatts[0].DesignCapacity)     { $capDesign = [double]$portBatts[0].DesignCapacity }
-        if ($portBatts[0].FullChargeCapacity) { $capReelle = [double]$portBatts[0].FullChargeCapacity }
-        if (-not $sourceRapport) { $sourceRapport = 'WMI (Win32_PortableBattery)' }
+    if ($batteriesXml.Count -eq 0 -and $portBatts.Count -gt 0) {
+        foreach ($pb in $portBatts) {
+            if ($pb.DesignCapacity -or $pb.FullChargeCapacity) {
+                $batteriesXml.Add([pscustomobject]@{
+                    Design = if ($pb.DesignCapacity) { [double]$pb.DesignCapacity } else { $null }
+                    Reelle = if ($pb.FullChargeCapacity) { [double]$pb.FullChargeCapacity } else { $null }
+                    Cycles = $null
+                    Serie  = $null
+                    Id     = $null
+                })
+            }
+        }
+        if ($batteriesXml.Count -gt 0 -and -not $sourceRapport) { $sourceRapport = 'WMI (Win32_PortableBattery)' }
     }
 
     $lignes = New-Object System.Collections.Generic.List[string]
 
-    if ($batts.Count -eq 0) {
+    if ($batts.Count -eq 0 -and $batteriesXml.Count -eq 0) {
         if ($typeMachine -eq 'portable') {
             $lignes.Add("Aucune batterie détectée sur une machine identifiée comme portable.")
             $lignes.Add("Gravité : moyenne à élevée. Soit la batterie a été retirée, soit elle est morte ou non reconnue.")
@@ -578,57 +611,87 @@ function Get-ControleBatterie {
         return (New-Resultat -Nom 'Batterie' -Statut 'Indisponible' -Resume 'Aucune batterie détectée' -Texte ($lignes -join "`n") -Alertes @())
     }
 
-    $b = $batts[0]
-    $charge = if ($null -ne $b.EstimatedChargeRemaining) { '{0} % au moment du contrôle' -f $b.EstimatedChargeRemaining } else { 'non mesurée' }
-    $etatMap = @{
-        1 = 'autre'; 2 = 'inconnu'; 3 = 'complètement chargée'; 4 = 'faible'; 5 = 'critique'
-        6 = 'en charge'; 7 = 'en charge (haute)'; 8 = 'en charge (faible)'; 9 = 'en charge (critique)'
-        10 = 'indéfini'; 11 = 'partiellement chargée'
-    }
-    $etatTxt = if ($null -ne $b.BatteryStatus -and $etatMap[[int]$b.BatteryStatus]) { $etatMap[[int]$b.BatteryStatus] } else { 'état non communiqué' }
+    $nbBatteries = [Math]::Max($batts.Count, $batteriesXml.Count)
+    if ($nbBatteries -lt 1) { $nbBatteries = 1 }
+    $lignes.Add(("Présence          : {0} batterie(s) détectée(s)" -f $nbBatteries))
 
-    $lignes.Add("Présence          : batterie détectée")
-    $lignes.Add("Charge actuelle   : $charge")
-    $lignes.Add("État              : $etatTxt")
+    foreach ($b in $batts) {
+        $charge = if ($null -ne $b.EstimatedChargeRemaining) { '{0} %' -f $b.EstimatedChargeRemaining } else { 'non mesurée' }
+        $etatMap = @{
+            1 = 'autre'; 2 = 'inconnu'; 3 = 'complètement chargée'; 4 = 'faible'; 5 = 'critique'
+            6 = 'en charge'; 7 = 'en charge (haute)'; 8 = 'en charge (faible)'; 9 = 'en charge (critique)'
+            10 = 'indéfini'; 11 = 'partiellement chargée'
+        }
+        $etatTxt = if ($null -ne $b.BatteryStatus -and $etatMap[[int]$b.BatteryStatus]) { $etatMap[[int]$b.BatteryStatus] } else { 'état non communiqué' }
+        $lignes.Add(("Charge / état (Win32_Battery) : {0} — {1}" -f $charge, $etatTxt))
+    }
+    if ($batts.Count -gt 1) { $lignes.Add('(plusieurs blocs batteries : Windows indique une valeur moyenne pour la charge)') }
+
+    # Capacités : toutes les batteries connues (powercfg liste chaque bloc)
+    $sommeDesign = 0.0
+    $sommeReelle = 0.0
+    $nbAvecCap = 0
+    $cyclesMax = $null
+    $idxBat = 0
+    if ($batteriesXml.Count -gt 0) {
+        foreach ($bx in $batteriesXml) {
+            $idxBat++
+            $nomBloc = if ($batteriesXml.Count -gt 1 -and $bx.Id) { 'batterie {0} ({1})' -f $idxBat, $bx.Id } else { 'batterie {0}' -f $idxBat }
+            if ($bx.Design -or $bx.Reelle) {
+                $lignes.Add(("Capacités {0} : nominale {1} mWh — pleine charge {2} mWh" -f `
+                    ($nomBloc -replace '^batterie', 'batterie'), `
+                    $(if ($bx.Design) { '{0:N0}' -f $bx.Design } else { 'non communiquée' }), `
+                    $(if ($bx.Reelle) { '{0:N0}' -f $bx.Reelle } else { 'non communiquée' })))
+                if ($bx.Design) { $sommeDesign += $bx.Design; $nbAvecCap++ }
+                if ($bx.Reelle) { $sommeReelle += $bx.Reelle }
+                if ($bx.Cycles) { $lignes.Add(("   Cycles de charge : {0}" -f $bx.Cycles)); if ($null -eq $cyclesMax -or $bx.Cycles -gt $cyclesMax) { $cyclesMax = $bx.Cycles } }
+                if ($bx.Serie) { $lignes.Add(("   Numéro de série batterie : {{SERIE:{0}}}" -f $bx.Serie)) }
+            }
+        }
+    }
 
     $santePct = $null
-    if ($capDesign -gt 0 -and $capReelle -gt 0) {
-        $santePct = [math]::Round((100 * $capReelle / $capDesign))
-        $lignes.Add(("Capacité nominale : {0:N0} mWh" -f $capDesign))
-        $lignes.Add(("Capacité actuelle : {0:N0} mWh (pleine charge)" -f $capReelle))
-        $lignes.Add(("Santé             : {0} % de la capacité d'origine" -f $santePct))
+    if ($sommeDesign -gt 0 -and $sommeReelle -gt 0) {
+        $santePct = [math]::Round((100 * $sommeReelle / $sommeDesign))
+        if ($nbAvecCap -gt 1) {
+            $lignes.Add(("SANTÉ GLOBALE    : {0} % (somme des {1} blocs : {2:N0} mWh d'origine, {3:N0} mWh actuels)" -f $santePct, $nbAvecCap, $sommeDesign, $sommeReelle))
+        } else {
+            $lignes.Add(("SANTÉ            : {0} % de la capacité d'origine" -f $santePct))
+        }
     } else {
         $lignes.Add("Capacité nominale / actuelle : non communiquée par le matériel (courant sur certaines machines).")
     }
-    if ($cycles) { $lignes.Add("Cycles de charge  : $cycles") } else { $lignes.Add("Cycles de charge  : non communiqué par le matériel") }
-    if ($b.DesignVoltage) { $lignes.Add(("Tension nominale  : {0:N2} V" -f ([double]$b.DesignVoltage / 1000))) }
+    if ($null -eq $cyclesMax -and $batts.Count -gt 0 -and $batts[0].EstimatedRunTime -gt 0) {
+        $lignes.Add(("Autonomie estimée par Windows : {0} min (indicatif, dépend de l'usage)" -f $batts[0].EstimatedRunTime))
+    }
+    if ($batts.Count -gt 0 -and $batts[0].DesignVoltage) { $lignes.Add(("Tension nominale  : {0:N2} V" -f ([double]$batts[0].DesignVoltage / 1000))) }
     $lignes.Add("Source des détails : $sourceRapport")
-    if ($serieBat) { $lignes.Add("Numéro de série batterie : {SERIE:$serieBat}") }
 
     $cles = @('Reussi')
     $alertes = @()
     if ($null -ne $santePct) {
         if ($santePct -lt 50) {
             $cles += 'Echec'
-            $alertes += ("Batterie très usée : elle ne tient plus que {0} % de sa capacité d'origine. Gravité : élevée. À faire : prévoir le remplacement de la batterie ou négocier le prix." -f $santePct)
+            $alertes += ("Batterie très usée : elle ne tient plus que {0} % de sa capacité d'origine. Gravité : élevée. À faire : prévoir le remplacement de la batterie (souvent 40 à 120 €) ou négocier le prix." -f $santePct)
         } elseif ($santePct -lt 80) {
             $cles += 'Surveiller'
             $alertes += ("Batterie usée : elle ne tient plus que {0} % de sa capacité d'origine. Gravité : moyenne. À faire : tester l'autonomie réelle avec le vendeur (débrancher le chargeur 15 minutes)." -f $santePct)
         }
     }
-    if ($cycles -and $cycles -gt 1000) {
+    if ($cyclesMax -and $cyclesMax -gt 1000) {
         $cles += 'Surveiller'
-        $alertes += ("Nombre de cycles de charge élevé ({0}) : batterie déjà beaucoup utilisée. Gravité : moyenne." -f $cycles)
+        $alertes += ("Nombre de cycles de charge élevé ({0}) : batterie déjà beaucoup utilisée. Gravité : moyenne." -f $cyclesMax)
     }
     if ($null -eq $santePct) { $cles += 'Indisponible' }
 
     $lignes.Add("Conseil : débranchez le chargeur pendant 15 minutes devant le vendeur pour vérifier que la charge baisse normalement (test complémentaire impossible depuis Windows).")
 
     $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
-    $resumeTxt = 'batterie présente'
-    if ($null -ne $santePct) { $resumeTxt = 'batterie présente — santé {0} %' -f $santePct }
-    elseif ($cycles) { $resumeTxt = 'batterie présente — {0} cycles' -f $cycles }
+    $resumeTxt = ('{0} batterie(s) présente(s)' -f $nbBatteries)
+    if ($null -ne $santePct) { $resumeTxt = ('{0} batterie(s) — santé globale {1} %' -f $nbBatteries, $santePct) }
+    elseif ($cyclesMax) { $resumeTxt = ('{0} batterie(s) — {1} cycles' -f $nbBatteries, $cyclesMax) }
     $script:FicheTech['Batterie'] = $resumeTxt
+    $script:SpecsTechniques['batterieSante'] = $santePct
 
     return (New-Resultat -Nom 'Batterie' -Statut $statut -Resume $resumeTxt -Texte ($lignes -join "`n") -Alertes $alertes)
 }
@@ -725,6 +788,8 @@ function Get-ControleGraphique {
     $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
     $resume = ($gpus | ForEach-Object { if ($_.Name) { $_.Name.Trim() } else { 'carte graphique' } }) -join ' + '
     $script:FicheTech['Graphique'] = $resume
+    $gpuDedie = $gpus | Where-Object { $_.Name -match 'NVIDIA|GeForce|Radeon (RX|Pro)|Arc|Quadro' }
+    if ($gpuDedie) { $script:SpecsTechniques['gpuDedie'] = $true }
     return (New-Resultat -Nom 'Graphique et écran' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
 }
 
@@ -762,6 +827,7 @@ function Get-ControleReseau {
 
     $lignes = New-Object System.Collections.Generic.List[string]
     $cles = @()
+    $alertes = @()
     foreach ($a in $adapters) {
         $typeTxt = 'adaptateur'
         try {
@@ -1178,6 +1244,15 @@ function ConvertTo-RapportHtml {
     }
     $poidsJs = ($script:ChecklistPhysique | ForEach-Object { [int]$poidsZone[$_.Zone] }) -join ','
     $totalPoids = ($script:ChecklistPhysique | ForEach-Object { [int]$poidsZone[$_.Zone] } | Measure-Object -Sum).Sum
+    $specs = [ordered]@{
+        cpu           = if ($script:SpecsTechniques['cpu']) { [string]$script:SpecsTechniques['cpu'] } else { '' }
+        ramGo         = if ($script:SpecsTechniques['ramGo']) { [int]$script:SpecsTechniques['ramGo'] } else { 0 }
+        stockageType  = if ($script:SpecsTechniques['stockageType']) { [string]$script:SpecsTechniques['stockageType'] } else { '' }
+        stockageGo    = if ($script:SpecsTechniques['stockageGo']) { [int]$script:SpecsTechniques['stockageGo'] } else { 0 }
+        gpuDedie      = [bool]$script:SpecsTechniques['gpuDedie']
+        batterieSante = $script:SpecsTechniques['batterieSante']
+    }
+    $specsJson = $specs | ConvertTo-Json -Compress
     $sb = New-Object System.Text.StringBuilder
 
     [void]$sb.AppendLine('<!DOCTYPE html>')
@@ -1215,32 +1290,31 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('table.liste{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(23,32,51,.07)}')
     [void]$sb.AppendLine('table.liste td,table.liste th{padding:10px 14px;border-bottom:1px solid #E2E8F0;text-align:left;vertical-align:top;font-size:13.5px}table.liste th{background:#F1F5F9;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#475569}')
     [void]$sb.AppendLine('table.liste tr:last-child td{border-bottom:none}')
-    [void]$sb.AppendLine('.cbox{appearance:none;-webkit-appearance:none;width:23px;height:23px;border:2px solid #94a3b8;border-radius:7px;cursor:pointer;position:relative;background:#fff;transition:border-color .2s,background-color .2s;display:inline-block;vertical-align:middle}')
-    [void]$sb.AppendLine('.cbox:hover{border-color:#2563EB;box-shadow:0 0 0 4px rgba(37,99,235,.12)}')
-    [void]$sb.AppendLine('.cbox.coche-ok{background:#22A06B;border-color:#22A06B;animation:cbox-pop .35s cubic-bezier(.2,1.6,.4,1)}')
-    [void]$sb.AppendLine('.cbox.coche-ok::after{content:"";position:absolute;left:6px;top:2px;width:6px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg);animation:cbox-trait .25s ease .06s both}')
-    [void]$sb.AppendLine('.cbox.coche-pb{background:#DC2626;border-color:#DC2626;animation:cbox-pop .35s cubic-bezier(.2,1.6,.4,1)}')
-    [void]$sb.AppendLine('.cbox.coche-pb::after{content:"\2715";position:absolute;left:0;top:-1px;width:100%;text-align:center;color:#fff;font-size:14px;font-weight:800;animation:cbox-trait .25s ease .06s both}')
-    [void]$sb.AppendLine('.cbox.coche-so{background:#64748B;border-color:#64748B;animation:cbox-pop .35s cubic-bezier(.2,1.6,.4,1)}')
-    [void]$sb.AppendLine('.cbox.coche-so::after{content:"";position:absolute;left:50%;top:50%;width:11px;height:3px;margin:-1px 0 0 -5px;background:#fff;border-radius:2px;animation:cbox-trait .25s ease .06s both}')
-    [void]$sb.AppendLine('@keyframes cbox-pop{0%{transform:scale(.65)}55%{transform:scale(1.18)}100%{transform:scale(1)}}')
-    [void]$sb.AppendLine('@keyframes cbox-trait{from{opacity:0;transform:rotate(45deg) scale(.3)}to{opacity:1;transform:rotate(45deg) scale(1)}}')
-    [void]$sb.AppendLine('tr.ligne-ok td{background-color:#F0FDF4}tr.ligne-pb td{background-color:#FDF0F0}tr.ligne-so td{background-color:#F1F5F9;color:#64748B}')
-    [void]$sb.AppendLine('tr.sweep-ok td{background-image:linear-gradient(90deg,#6EE7B7,#F0FDF4);background-size:220% 100%;background-position:100% 0;animation:lumiere-vert .8s ease forwards}')
-    [void]$sb.AppendLine('tr.sweep-pb td{background-image:linear-gradient(90deg,#FCA5A5,#FDF0F0);background-size:220% 100%;background-position:100% 0;animation:lumiere-rouge .8s ease forwards}')
-    [void]$sb.AppendLine('@keyframes lumiere-vert{to{background-position:0 0}}@keyframes lumiere-rouge{to{background-position:0 0}}')
+    [void]$sb.AppendLine('.bareme{-webkit-appearance:none;appearance:none;width:150px;height:12px;border-radius:999px;background:#E2E8F0;outline:none;cursor:pointer;display:block;transition:background-color .2s}')
+    [void]$sb.AppendLine('.bareme::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:#fff;border:3px solid var(--tc,#64748B);box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .15s ease,border-color .2s ease}')
+    [void]$sb.AppendLine('.bareme:hover::-webkit-slider-thumb{transform:scale(1.15)}.bareme:active::-webkit-slider-thumb{transform:scale(1.3)}')
+    [void]$sb.AppendLine('.bareme::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid var(--tc,#64748B);box-shadow:0 2px 6px rgba(0,0,0,.25)}')
+    [void]$sb.AppendLine('.bareme-val{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;border-radius:999px;padding:2px 10px;background:#F1F5F9;color:#64748B;transition:background-color .25s,color .25s}')
+    [void]$sb.AppendLine('tr.ligne-1 td,tr.ligne-2 td{background-color:#FDF0F0}tr.ligne-3 td{background-color:#FDF9EC}tr.ligne-4 td,tr.ligne-5 td{background-color:#F0FDF4}')
+    [void]$sb.AppendLine('tr.sweep td{background-image:linear-gradient(90deg,rgba(37,99,235,.35),transparent);background-size:220% 100%;background-position:100% 0;animation:lumiere .7s ease forwards}')
+    [void]$sb.AppendLine('@keyframes lumiere{to{background-position:0 0}}')
     [void]$sb.AppendLine('.gravpill{display:inline-block;font-size:10.5px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:middle}.g3{background:#FEE2E2;color:#991B1B}.g2{background:#FEF3C7;color:#92400E}.g1{background:#F1F5F9;color:#64748B}')
     [void]$sb.AppendLine('.note-input{width:100%;border:1px solid #E2E8F0;border-radius:8px;padding:6px 10px;font:inherit;font-size:12.5px;margin-top:6px;background:#FDFDFE}')
     [void]$sb.AppendLine('.note-input:focus{outline:none;border-color:#2563EB}')
     [void]$sb.AppendLine('.inspect-head{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:0 0 12px}')
     [void]$sb.AppendLine('.piste{flex:1;min-width:180px;height:10px;background:#E2E8F0;border-radius:999px;overflow:hidden}.remplissage{height:100%;width:0;border-radius:999px;transition:width .5s ease,background-color .3s ease}')
+    [void]$sb.AppendLine('.legende{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;font-size:11.5px}.legende span{border-radius:999px;padding:3px 10px;font-weight:700}')
     [void]$sb.AppendLine('#avisBox{border-radius:12px;padding:12px 16px;font-weight:700;font-size:15px;color:#fff;margin-top:14px;transition:background-color .3s ease}')
     [void]$sb.AppendLine('#raisons{margin:12px 0 0;padding:0 0 0 2px;list-style:none;font-size:13px;color:#475569}#raisons li{padding:2px 0}')
     [void]$sb.AppendLine('.barres{margin-top:12px;display:flex;flex-direction:column;gap:8px}.barre{display:flex;align-items:center;gap:10px;font-size:12.5px}.barre label{flex:0 0 190px;color:#475569}.barre b{flex:0 0 44px;text-align:right}')
     [void]$sb.AppendLine('.dossier-form{display:flex;flex-wrap:wrap;gap:12px}.champ{flex:1 1 200px}.champ label{display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:4px}.champ input,.champ select,.champ textarea{width:100%;border:1px solid #CBD5E1;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff}')
     [void]$sb.AppendLine('.champ textarea{min-height:60px;resize:vertical}.champ input:focus,.champ select:focus,.champ textarea:focus{outline:none;border-color:#2563EB}')
+    [void]$sb.AppendLine('.rep-ligne{display:flex;gap:8px;align-items:center;margin-top:6px}.rep-ligne input{border:1px solid #CBD5E1;border-radius:8px;padding:7px 10px;font:inherit;font-size:13px}.rep-desc{flex:1 1 220px}.rep-montant{flex:0 0 110px;text-align:right}.rep-suppr{border:none;background:#FEE2E2;color:#991B1B;border-radius:8px;width:30px;height:34px;font-size:15px;font-weight:800;cursor:pointer}.rep-suppr:hover{background:#FCA5A5}')
+    [void]$sb.AppendLine('#blocEstim{margin-top:14px;border-top:1px dashed #CBD5E1;padding-top:12px;font-size:13.5px}#blocEstim .l{display:flex;justify-content:space-between;gap:10px;padding:3px 0}#blocEstim .l b{text-align:right}#blocEstim .verdictprix{margin-top:8px;border-radius:10px;padding:10px 14px;font-weight:800;color:#fff;text-align:center;transition:background-color .3s}')
+    [void]$sb.AppendLine('.avertissement{margin-top:8px;font-size:11.5px;color:#92400E;background:#FEF3C7;border-radius:8px;padding:8px 12px}')
+    [void]$sb.AppendLine('.avis-ia{background:#F5F3FF;border-left-color:#7C3AED !important}.avis-ia pre{white-space:pre-wrap;font-family:inherit;background:transparent;border:none;padding:0;font-size:13.5px;color:#2E1065}')
     [void]$sb.AppendLine('.pied{margin-top:30px;font-size:12px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:14px}')
-    [void]$sb.AppendLine('@media print{.barre-outils,.dossier-form{display:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #E2E8F0}.carte{break-inside:avoid}tr.sweep-ok td,tr.sweep-pb td{animation:none;background-image:none}}')
+    [void]$sb.AppendLine('@media print{.barre-outils,.dossier-form,.legende,.rep-suppr{display:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #E2E8F0}.carte{break-inside:avoid}tr.sweep td{animation:none;background-image:none}}')
     [void]$sb.AppendLine('@media print{body.print-synthese .carte,body.print-synthese .barre-outils{display:none}}')
     [void]$sb.AppendLine('</style></head><body>')
 
@@ -1324,8 +1398,8 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('</table>')
     [void]$sb.AppendLine('<p style="margin-top:10px"><button class="outil" id="f-copierfiche">📋 Copier la fiche</button> <span id="copieOk" style="font-size:12.5px;color:#15803D;font-weight:600"></span></p>')
 
-    [void]$sb.AppendLine('<h2 class="section">Informations du dossier (facultatif)</h2>')
-    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin-top:-6px">Ces informations restent dans ce navigateur et apparaissent dans le bilan et la fiche. Elles ne sont jamais transmises : le fichier fonctionne hors ligne.</p>')
+    [void]$sb.AppendLine('<h2 class="section">Prix, réparations et estimation</h2>')
+    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin-top:-6px">Saisissez le prix demandé, listez les réparations à prévoir : AchatPC estime une valeur indicative de la machine et un <b>prix d''achat raisonnable</b>. Tout reste dans votre navigateur.</p>')
     [void]$sb.AppendLine('<div class="carte-principale" style="display:block;padding:18px 22px"><div class="dossier-form">')
     [void]$sb.AppendLine('<div class="champ" style="flex:0 0 130px"><label>Prix demandé</label><input id="f-prix" type="number" min="0" step="1" placeholder="ex. 280"></div>')
     [void]$sb.AppendLine('<div class="champ" style="flex:0 0 190px"><label>Devise</label><select id="f-devise">')
@@ -1334,7 +1408,16 @@ function ConvertTo-RapportHtml {
     }
     [void]$sb.AppendLine('</select></div>')
     [void]$sb.AppendLine('<div class="champ"><label>Vendeur / référence</label><input id="f-vendeur" type="text" placeholder="ex. Leboncoin — Jean M."></div>')
-    [void]$sb.AppendLine('</div><div class="dossier-form" style="margin-top:10px"><div class="champ" style="flex:1 1 100%"><label>Commentaire personnel</label><textarea id="f-commentaire" placeholder="ex. Négocier à cause de la batterie"></textarea></div></div></div>')
+    [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('<div style="margin-top:14px"><label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:4px">Réparations à prévoir (défauts constatés : batterie, écran, clavier…)</label><div id="repListe"></div><button class="outil" id="f-ajoutrep" type="button">＋ Ajouter une réparation</button></div>')
+    [void]$sb.AppendLine('<div id="blocEstim">')
+    [void]$sb.AppendLine('<div class="l"><span>Valeur indicative de la machine (estimation)</span><b id="valInd">–</b></div>')
+    [void]$sb.AppendLine('<div class="l"><span>Total des réparations déclarées</span><b id="valReps">–</b></div>')
+    [void]$sb.AppendLine('<div class="l"><span>Prix d''achat raisonnable conseillé (marge de négociation incluse)</span><b id="valConseil">–</b></div>')
+    [void]$sb.AppendLine('<div class="verdictprix" id="valVerdict" style="background:#94a3b8">Renseignez le prix demandé pour comparer</div>')
+    [void]$sb.AppendLine('<div class="avertissement">⚠ Estimation <b>purement indicative</b> calculée à partir des caractéristiques lues (processeur, RAM, stockage, état) et de moyennes de marché : elle ne remplace pas les prix réels de votre région. Comparez avec les annonces similaires.</div>')
+    [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('<div class="dossier-form" style="margin-top:10px"><div class="champ" style="flex:1 1 100%"><label>Commentaire personnel</label><textarea id="f-commentaire" placeholder="ex. Négocier à cause de la batterie"></textarea></div></div></div>')
 
     [void]$sb.AppendLine('<h2 class="section">Bilan complet &amp; avis final</h2>')
     [void]$sb.AppendLine('<section class="carte-principale" id="bilan">')
@@ -1346,7 +1429,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('</svg></div>')
     [void]$sb.AppendLine('<div class="score-txt">')
     [void]$sb.AppendLine('<div class="libelle" id="avisLibelle" style="color:' + $etat.Couleur + '">' + $etat.Libelle + '</div>')
-    [void]$sb.AppendLine('<div id="avisBox" style="background:#3b82f6">Terminez l''inspection physique ci-dessous : chaque case cochée met ce bilan à jour en direct.</div>')
+    [void]$sb.AppendLine('<div id="avisBox" style="background:#3b82f6">Évaluez chaque point de l''inspection ci-dessous avec le curseur : ce bilan se met à jour en direct.</div>')
     [void]$sb.AppendLine('<div class="barres">')
     [void]$sb.AppendLine('<div class="barre"><label>Contrôles automatiques</label><div class="piste"><div class="remplissage" id="barreAuto" style="background:' + $etat.Couleur + ';width:' + $etat.Score + '%"></div></div><b>' + $etat.Score + '</b></div>')
     [void]$sb.AppendLine('<div class="barre"><label>Inspection physique</label><div class="piste"><div class="remplissage" id="barreInspect" style="background:#94a3b8"></div></div><b id="valInspect">–</b></div>')
@@ -1355,28 +1438,40 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('<ul id="raisons"></ul>')
     [void]$sb.AppendLine('</div></section>')
 
-    [void]$sb.AppendLine('<h2 class="section">Inspection physique</h2>')
+    [void]$sb.AppendLine('<h2 class="section">Inspection physique — barème de 1 à 5</h2>')
     [void]$sb.AppendLine('<div class="inspect-head">')
-    [void]$sb.AppendLine('<b id="inspectProgress">0 point vérifié sur ' + $script:ChecklistPhysique.Count + '</b>')
+    [void]$sb.AppendLine('<b id="inspectProgress">0 point évalué sur ' + $script:ChecklistPhysique.Count + '</b>')
     [void]$sb.AppendLine('<div class="piste"><div class="remplissage" id="inspectBar" style="background:#2563EB"></div></div>')
-    [void]$sb.AppendLine('<button class="outil" id="f-effacer">♻ Effacer les choix</button>')
+    [void]$sb.AppendLine('<button class="outil" id="f-effacer">♻ Effacer les évaluations</button>')
     [void]$sb.AppendLine('</div>')
-    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin:0 0 12px">Pour chaque point : cochez <b>OK</b> s''il est validé, <b>Problème</b> s''il est défaillant, ou <b>Sans objet</b>. Ajoutez une note si besoin. Les réponses sont mémorisées dans ce navigateur, alimentent le bilan en direct et apparaissent dans le rapport imprimé.</p>')
-    [void]$sb.AppendLine('<table class="liste" id="tableInspection"><tr><th style="width:44px">OK</th><th style="width:66px">Problème</th><th style="width:66px">Sans objet</th><th style="width:150px">Zone</th><th>À vérifier + note</th></tr>')
+    [void]$sb.AppendLine('<div class="legende">')
+    [void]$sb.AppendLine('<span style="background:#FEE2E2;color:#991B1B">1 — très mauvais</span><span style="background:#FFEDD5;color:#9A3412">2 — mauvais</span><span style="background:#FEF3C7;color:#92400E">3 — moyen</span><span style="background:#DCFCE7;color:#166534">4 — bon</span><span style="background:#BBF7D0;color:#14532D">5 — excellent</span><span style="background:#F1F5F9;color:#64748B">0 — non évalué</span>')
+    [void]$sb.AppendLine('</div>')
+    [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin:0 0 12px">Faites glisser le curseur de chaque point pour noter son état réel de <b>1 (très mauvais)</b> à <b>5 (excellent)</b>, et laissez-le sur <b>0</b> si vous n''avez pas vérifié. Astuce : testez le clavier touche par touche avec le bouton <b>« Tester le clavier »</b> de la fenêtre AchatPC, puis recopiez le résultat dans la note. Vos évaluations alimentent le bilan en direct.</p>')
+    [void]$sb.AppendLine('<table class="liste" id="tableInspection"><tr><th style="width:190px">Votre note</th><th style="width:150px">Zone</th><th>À vérifier + note</th></tr>')
     $iCase = 0
     foreach ($c in $script:ChecklistPhysique) {
         $poids = [int]$poidsZone[$c.Zone]
         $classeGrav = if ($poids -ge 3) { 'g3' } elseif ($poids -eq 2) { 'g2' } else { 'g1' }
         $libGrav = if ($poids -ge 3) { 'important' } elseif ($poids -eq 2) { 'moyen' } else { 'secondaire' }
-        [void]$sb.AppendLine('<tr id="ligne-' + $iCase + '" data-i="' + $iCase + '" data-poids="' + $poids + '"><td><input type="checkbox" class="cbox" data-role="ok" data-case="' + $iCase + '" aria-label="OK"></td><td><input type="checkbox" class="cbox" data-role="pb" data-case="' + $iCase + '" aria-label="Problème"></td><td><input type="checkbox" class="cbox" data-role="so" data-case="' + $iCase + '" aria-label="Sans objet"></td><td class="zone"><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b><span class="gravpill ' + $classeGrav + '">' + $libGrav + '</span></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '<input type="text" class="note-input" data-note="' + $iCase + '" placeholder="Note facultative…"></td></tr>')
+        [void]$sb.AppendLine('<tr id="ligne-' + $iCase + '" data-i="' + $iCase + '" data-poids="' + $poids + '"><td><input type="range" class="bareme" min="0" max="5" step="1" value="0" data-bareme="' + $iCase + '" aria-label="Note de la zone ' + (ConvertTo-HtmlTexte $c.Zone) + '"><span class="bareme-val" id="baremeVal-' + $iCase + '">Non évalué</span></td><td class="zone"><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b><span class="gravpill ' + $classeGrav + '">' + $libGrav + '</span></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '<input type="text" class="note-input" data-note="' + $iCase + '" placeholder="Note facultative…"></td></tr>')
         $iCase++
     }
     [void]$sb.AppendLine('</table>')
 
+    if ($script:AvisIA) {
+        [void]$sb.AppendLine('<h2 class="section">Avis IA — analyse en ligne (facultatif)</h2>')
+        [void]$sb.AppendLine('<article class="carte avis-ia st-Reussi">')
+        [void]$sb.AppendLine('<div class="tete"><span class="badge" style="background:#7C3AED">🤖 IA en ligne</span><h3>Avis d''un assistant IA sur cette machine</h3></div>')
+        [void]$sb.AppendLine('<pre>' + (ConvertTo-HtmlTexte (Expand-Texte $script:AvisIA)) + '</pre>')
+        [void]$sb.AppendLine('<p style="font-size:11.5px;color:#6D28D9;margin:10px 0 0">Avis généré en ligne à votre demande (aucune donnée envoyée automatiquement, numéros de série exclus). À considérer comme une aide à la décision, pas comme une certitude.</p>')
+        [void]$sb.AppendLine('</article>')
+    }
+
     [void]$sb.AppendLine('<div class="pied">')
-    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée, plus les points que vous avez vérifiés à la main. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
+    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée, plus les points que vous avez évalués à la main. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
     if ($script:MasquerSeries) { [void]$sb.AppendLine('<p>Numéros de série masqués à la demande.</p>') }
-    [void]$sb.AppendLine("<p>Généré localement par AchatPC v$($script:VersionOutil) — sans accès Internet, fichier autonome (fonctionne hors ligne).</p>")
+    [void]$sb.AppendLine("<p>Généré localement par AchatPC v$($script:VersionOutil) — fichier autonome (fonctionne hors ligne ; l'avis IA est facultatif et se déclenche uniquement sur clic).</p>")
     [void]$sb.AppendLine('</div>')
     [void]$sb.AppendLine('</main>')
 
@@ -1402,44 +1497,95 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('document.getElementById("f-copierfiche").addEventListener("click", function(){')
     [void]$sb.AppendLine('var lignes = [];')
     [void]$sb.AppendLine('lignes.push("Fiche technique — " + META.machine);')
-    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("#tableFiche tr"), function(tr){ var td = tr.querySelectorAll("td"); if (td.length === 2) { lignes.push(td[0].textContent.replace(/^\\s+|\\s+$/g, "") + " : " + td[1].textContent.replace(/^\\s+|\\s+$/g, "")); } });')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("#tableFiche tr"), function(tr){ var td = tr.querySelectorAll("td"); if (td.length === 2) { lignes.push(td[0].textContent.replace(/^\s+|\s+$/g, "") + " : " + td[1].textContent.replace(/^\s+|\s+$/g, "")); } });')
     [void]$sb.AppendLine('if (DOS.prix) { lignes.push("Prix demandé : " + DOS.prix + " " + DOS.devise); }')
+    [void]$sb.AppendLine('if (ESTIM.valeur) { lignes.push("Valeur indicative estimée : " + ESTIM.valeur + " " + DOS.devise.replace(/\(.*\)/, "").trim()); lignes.push("Prix raisonnable conseillé : " + ESTIM.conseil + " " + DOS.devise.replace(/\(.*\)/, "").trim()); }')
     [void]$sb.AppendLine('lignes.push("Généré par AchatPC le " + META.date);')
     [void]$sb.AppendLine('var okCopie = copierTexte(lignes.join("\\n"));')
     [void]$sb.AppendLine('document.getElementById("copieOk").textContent = okCopie ? "Fiche copiée !" : "Copie impossible : sélectionnez le texte manuellement.";')
     [void]$sb.AppendLine('});')
     [void]$sb.AppendLine('var META = { machine: ' + (ConvertTo-HtmlTexte $ResumeMachine | ForEach-Object { '"' + $_ + '"' }) + ', date: "' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + '" };')
+    [void]$sb.AppendLine('var SPECS = ' + ($specsJson) + ';')
     [void]$sb.AppendLine('var DOS = { prix: "", devise: "€ (euro)", vendeur: "", commentaire: "" };')
+    [void]$sb.AppendLine('var REPS = [];')
+    [void]$sb.AppendLine('var ESTIM = { valeur: 0, conseil: 0, net: 0, reps: 0 };')
+    [void]$sb.AppendLine('function symboleDevise(){ return (DOS.devise || "€").replace(/\(.*\)/, "").trim(); }')
     [void]$sb.AppendLine('function chargerDossier(){ var d = {}; try { d = JSON.parse(localStorage.getItem("achatpc-dossier") || "{}") || {}; } catch(e) {} DOS.prix = d.prix || ""; DOS.devise = d.devise || "€ (euro)"; DOS.vendeur = d.vendeur || ""; DOS.commentaire = d.commentaire || ""; document.getElementById("f-prix").value = DOS.prix; document.getElementById("f-devise").value = DOS.devise; document.getElementById("f-vendeur").value = DOS.vendeur; document.getElementById("f-commentaire").value = DOS.commentaire; }')
     [void]$sb.AppendLine('function enregistrerDossier(){ try { localStorage.setItem("achatpc-dossier", JSON.stringify(DOS)); } catch(e) {} }')
     [void]$sb.AppendLine('["f-prix","f-devise","f-vendeur","f-commentaire"].forEach(function(id){ document.getElementById(id).addEventListener("input", function(){ DOS.prix = document.getElementById("f-prix").value; DOS.devise = document.getElementById("f-devise").value; DOS.vendeur = document.getElementById("f-vendeur").value; DOS.commentaire = document.getElementById("f-commentaire").value; enregistrerDossier(); majBilan(); }); });')
+    [void]$sb.AppendLine('function chargerReps(){ try { REPS = JSON.parse(localStorage.getItem("achatpc-reparations") || "[]") || []; } catch(e) { REPS = []; } if (REPS.length === 0) { REPS = [{ desc: "", montant: "" }]; } }')
+    [void]$sb.AppendLine('function enregistrerReps(){ try { localStorage.setItem("achatpc-reparations", JSON.stringify(REPS)); } catch(e) {} }')
+    [void]$sb.AppendLine('function dessinerReps(){')
+    [void]$sb.AppendLine('var cont = document.getElementById("repListe"); cont.innerHTML = "";')
+    [void]$sb.AppendLine('REPS.forEach(function(rep, idx){')
+    [void]$sb.AppendLine('var div = document.createElement("div"); div.className = "rep-ligne";')
+    [void]$sb.AppendLine('var d = document.createElement("input"); d.className = "rep-desc"; d.placeholder = "ex. Remplacement batterie"; d.value = rep.desc || "";')
+    [void]$sb.AppendLine('var m = document.createElement("input"); m.className = "rep-montant"; m.type = "number"; m.min = "0"; m.placeholder = "Montant"; m.value = rep.montant || "";')
+    [void]$sb.AppendLine('var s = document.createElement("button"); s.className = "rep-suppr"; s.type = "button"; s.textContent = "×"; s.title = "Supprimer cette ligne";')
+    [void]$sb.AppendLine('d.addEventListener("input", function(){ REPS[idx].desc = d.value; enregistrerReps(); majBilan(); });')
+    [void]$sb.AppendLine('m.addEventListener("input", function(){ REPS[idx].montant = m.value; enregistrerReps(); majBilan(); });')
+    [void]$sb.AppendLine('s.addEventListener("click", function(){ REPS.splice(idx, 1); enregistrerReps(); dessinerReps(); majBilan(); });')
+    [void]$sb.AppendLine('div.appendChild(d); div.appendChild(m); div.appendChild(s); cont.appendChild(div);')
+    [void]$sb.AppendLine('});')
+    [void]$sb.AppendLine('}')
+    [void]$sb.AppendLine('document.getElementById("f-ajoutrep").addEventListener("click", function(){ REPS.push({ desc: "", montant: "" }); dessinerReps(); });')
+    [void]$sb.AppendLine('function totalReps(){ var t = 0; REPS.forEach(function(r){ var v = parseFloat(r.montant); if (!isNaN(v) && v > 0) { t += v; } }); return t; }')
+    [void]$sb.AppendLine('function classeCpu(n){')
+    [void]$sb.AppendLine('n = (n || "").toUpperCase();')
+    [void]$sb.AppendLine('var m = n.match(/I([3579])[- ]?(\d{4,5})/);')
+    [void]$sb.AppendLine('if (m) { var g = parseInt(m[2].substring(0, 2), 10); if (!(g >= 10 && g <= 15)) { g = parseInt(m[2].substring(0, 1), 10); } var tier = g >= 11 ? 0 : (g >= 8 ? 1 : (g >= 4 ? 2 : 3)); var bonus = m[1] === "9" ? 60 : (m[1] === "7" ? 30 : 0); return { tier: tier, bonus: bonus, lib: "Intel " + m[1] + " génération " + g }; }')
+    [void]$sb.AppendLine('var a = n.match(/RYZEN[^\d]*(\d)\s?(\d{3,4})/);')
+    [void]$sb.AppendLine('if (a) { var s = parseInt(a[2].substring(0, 1), 10); var t2 = s >= 7 ? 0 : (s >= 4 ? 1 : 2); var b2 = a[1] === "9" ? 60 : (a[1] === "7" ? 30 : 0); return { tier: t2, bonus: b2, lib: "AMD Ryzen " + a[1] + " série " + s + "000" }; }')
+    [void]$sb.AppendLine('if (/CELERON|PENTIUM|ATHLON|A[4-9]-|SEMPRON/.test(n)) { return { tier: 3, bonus: 0, lib: "processeur d''entrée de gamme" }; }')
+    [void]$sb.AppendLine('return { tier: 2, bonus: 0, lib: "processeur non identifié précisément" };')
+    [void]$sb.AppendLine('}')
+    [void]$sb.AppendLine('function estimerValeur(){')
+    [void]$sb.AppendLine('var cpu = classeCpu(SPECS.cpu);')
+    [void]$sb.AppendLine('var base = [400, 260, 140, 70][cpu.tier] + cpu.bonus;')
+    [void]$sb.AppendLine('var ram = SPECS.ramGo >= 32 ? 180 : (SPECS.ramGo >= 16 ? 100 : (SPECS.ramGo >= 8 ? 40 : (SPECS.ramGo >= 6 ? 20 : 0)));')
+    [void]$sb.AppendLine('var sto = 0; if (SPECS.stockageType === "NVMe") { sto = 60; } else if (SPECS.stockageType === "SSD") { sto = 40; } else if (SPECS.stockageType === "HDD") { sto = 5; }')
+    [void]$sb.AppendLine('sto += Math.min(SPECS.stockageGo || 0, 1024) * 0.04;')
+    [void]$sb.AppendLine('var gpu = SPECS.gpuDedie ? 80 : 0;')
+    [void]$sb.AppendLine('var bat = 0; if (SPECS.batterieSante !== null && SPECS.batterieSante !== undefined) { bat = SPECS.batterieSante < 60 ? -40 : (SPECS.batterieSante < 80 ? -15 : 0); }')
+    [void]$sb.AppendLine('var etatAdj = Math.round((AUTO.score - 60) * 1.5);')
+    [void]$sb.AppendLine('var v = Math.round(base + ram + sto + gpu + bat + etatAdj);')
+    [void]$sb.AppendLine('if (v < 50) { v = 50; }')
+    [void]$sb.AppendLine('return { valeur: v, cpu: cpu, base: base, ram: ram, sto: Math.round(sto), gpu: gpu, bat: bat, etat: etatAdj };')
+    [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('var POIDS = [' + $poidsJs + '];')
     [void]$sb.AppendLine('var NBPOINTS = ' + $script:ChecklistPhysique.Count + ';')
-    [void]$sb.AppendLine('var TOTALPOIDS = ' + $totalPoids + ';')
     [void]$sb.AppendLine('var NIVEAUX = ["Très mauvais","Mauvais","Acceptable","Bon","Très bon"];')
     [void]$sb.AppendLine('var COULNIVEAUX = ["#DC2626","#EA7A24","#D9A514","#22A06B","#15803D"];')
+    [void]$sb.AppendLine('var LIBBAREME = ["Non évalué","1 — Très mauvais","2 — Mauvais","3 — Moyen","4 — Bon","5 — Excellent"];')
+    [void]$sb.AppendLine('var COULBAREME = ["#64748B","#DC2626","#EA7A24","#D9A514","#22A06B","#15803D"];')
     [void]$sb.AppendLine('var AUTO = { score: ' + $etat.Score + ', plafond: ' + $etat.Plafond + ', echecs: ' + $r.Echec + ', surveiller: ' + $r.Surveiller + ', indisponibles: ' + $r.Indisponible + ', incomplet: ' + $(if ($etat.Incomplet) { 'true' } else { 'false' }) + ' };')
     [void]$sb.AppendLine('var CIRCONF = ' + $circonf + ';')
-    [void]$sb.AppendLine('var etat = {};')
+    [void]$sb.AppendLine('var evals = {};')
     [void]$sb.AppendLine('var notes = {};')
     [void]$sb.AppendLine('var premierChargement = true;')
-    [void]$sb.AppendLine('var cases = Array.prototype.slice.call(document.querySelectorAll("input.cbox"));')
+    [void]$sb.AppendLine('var baremes = Array.prototype.slice.call(document.querySelectorAll("input.bareme"));')
     [void]$sb.AppendLine('var lignes = {};')
     [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ lignes[tr.getAttribute("data-i")] = tr; });')
     [void]$sb.AppendLine('function chargerInspection(){')
-    [void]$sb.AppendLine('try { etat = JSON.parse(localStorage.getItem("achatpc-inspection") || "{}") || {}; } catch(e) { etat = {}; }')
+    [void]$sb.AppendLine('try { evals = JSON.parse(localStorage.getItem("achatpc-evaluation") || "{}") || {}; } catch(e) { evals = {}; }')
     [void]$sb.AppendLine('try { notes = JSON.parse(localStorage.getItem("achatpc-notes") || "{}") || {}; } catch(e) { notes = {}; }')
-    [void]$sb.AppendLine('cases.forEach(function(cb){ var i = cb.getAttribute("data-case"); cb.checked = (etat[i] === cb.getAttribute("data-role")); });')
+    [void]$sb.AppendLine('baremes.forEach(function(sl){ var i = sl.getAttribute("data-bareme"); var v = parseInt(evals[i], 10); if (!(v >= 0 && v <= 5)) { v = 0; } sl.value = v; });')
     [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("input.note-input"), function(inp){ var i = inp.getAttribute("data-note"); if (notes[i]) { inp.value = notes[i]; } });')
     [void]$sb.AppendLine('}')
-    [void]$sb.AppendLine('function enregistrerInspection(){ try { localStorage.setItem("achatpc-inspection", JSON.stringify(etat)); localStorage.setItem("achatpc-notes", JSON.stringify(notes)); } catch(e) {} }')
-    [void]$sb.AppendLine('function appliquerLigne(i){ var tr = lignes[i]; if (!tr) { return; } var et = etat[i]; tr.classList.remove("sweep-ok","sweep-pb","ligne-ok","ligne-pb","ligne-so"); if (et === "ok") { tr.classList.add("ligne-ok"); if (!premierChargement) { void tr.offsetWidth; tr.classList.add("sweep-ok"); } } else if (et === "pb") { tr.classList.add("ligne-pb"); if (!premierChargement) { void tr.offsetWidth; tr.classList.add("sweep-pb"); } } else if (et === "so") { tr.classList.add("ligne-so"); } }')
+    [void]$sb.AppendLine('function enregistrerInspection(){ try { localStorage.setItem("achatpc-evaluation", JSON.stringify(evals)); localStorage.setItem("achatpc-notes", JSON.stringify(notes)); } catch(e) {} }')
+    [void]$sb.AppendLine('function appliquerBareme(i, anim){')
+    [void]$sb.AppendLine('var sl = null; baremes.forEach(function(b){ if (b.getAttribute("data-bareme") === String(i)) { sl = b; } });')
+    [void]$sb.AppendLine('var tr = lignes[i];')
+    [void]$sb.AppendLine('var v = parseInt(evals[i], 10); if (!(v >= 0 && v <= 5)) { v = 0; }')
+    [void]$sb.AppendLine('var lab = document.getElementById("baremeVal-" + i);')
+    [void]$sb.AppendLine('if (lab) { lab.textContent = LIBBAREME[v]; lab.style.backgroundColor = v === 0 ? "#F1F5F9" : COULBAREME[v]; lab.style.color = v === 0 ? "#64748B" : "#fff"; }')
+    [void]$sb.AppendLine('if (sl) { var pct = v * 20; sl.style.background = "linear-gradient(90deg," + COULBAREME[v] + " " + pct + "%,#E2E8F0 " + pct + "%)"; sl.style.setProperty("--tc", COULBAREME[v]); }')
+    [void]$sb.AppendLine('if (tr) { tr.classList.remove("sweep","ligne-1","ligne-2","ligne-3","ligne-4","ligne-5"); if (v > 0) { tr.classList.add("ligne-" + v); if (anim && !premierChargement) { void tr.offsetWidth; tr.classList.add("sweep"); } } }')
+    [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('function majBilan(){')
-    [void]$sb.AppendLine('var ptsOk = 0, ptsPb = 0, decides = 0, pbGraves = 0, pbLegers = 0, totalEffectif = 0, so = 0;')
-    [void]$sb.AppendLine('for (var i = 0; i < POIDS.length; i++) { if (etat[i] === "so") { so++; continue; } totalEffectif += POIDS[i]; if (etat[i] === "ok") { ptsOk += POIDS[i]; decides++; } else if (etat[i] === "pb") { ptsPb += POIDS[i]; decides++; if (POIDS[i] >= 2) { pbGraves++; } else { pbLegers++; } } }')
-    [void]$sb.AppendLine('if (totalEffectif === 0) { totalEffectif = TOTALPOIDS; }')
-    [void]$sb.AppendLine('var inspect = null;')
-    [void]$sb.AppendLine('if (decides > 0 || so > 0) { inspect = Math.round(100 * Math.max(0, ptsOk - 1.5 * ptsPb) / totalEffectif); if (inspect > 100) { inspect = 100; } }')
+    [void]$sb.AppendLine('var decides = 0, somme = 0, total = 0, pbGraves = 0, pbLegers = 0;')
+    [void]$sb.AppendLine('for (var i = 0; i < POIDS.length; i++) { var v = parseInt(evals[i], 10); if (!(v >= 1 && v <= 5)) { continue; } decides++; total += POIDS[i]; somme += POIDS[i] * (v - 1) / 4; if ((v <= 2 && POIDS[i] >= 3) || v === 1) { pbGraves++; } else if (v === 2 || v === 3) { pbLegers++; } }')
+    [void]$sb.AppendLine('var inspect = decides > 0 ? Math.round(100 * somme / total) : null;')
     [void]$sb.AppendLine('var glob = AUTO.score;')
     [void]$sb.AppendLine('if (inspect !== null) { glob = Math.round(0.7 * AUTO.score + 0.3 * inspect); }')
     [void]$sb.AppendLine('var plafond = AUTO.plafond;')
@@ -1459,7 +1605,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('var avis, coulAvis;')
     [void]$sb.AppendLine('if (pbGraves > 0 || AUTO.echecs > 0) { avis = "À éviter en l''état — exiger une réparation ou renoncer à l''achat"; coulAvis = "#DC2626"; }')
     [void]$sb.AppendLine('else if (pbLegers > 0) { avis = "À négocier — demander une réparation ou une baisse du prix"; coulAvis = "#EA7A24"; }')
-    [void]$sb.AppendLine('else if (decides > 0 && (decides + so) >= NBPOINTS) { avis = "Bon candidat à l''achat — inspection complète sans anomalie"; coulAvis = "#22A06B"; }')
+    [void]$sb.AppendLine('else if (decides > 0 && decides >= NBPOINTS) { avis = "Bon candidat à l''achat — inspection complète sans anomalie"; coulAvis = "#22A06B"; }')
     [void]$sb.AppendLine('else { avis = "Bilan provisoire — terminez l''inspection physique pour l''avis final"; coulAvis = "#2563EB"; }')
     [void]$sb.AppendLine('var box = document.getElementById("avisBox");')
     [void]$sb.AppendLine('box.textContent = avis; box.style.backgroundColor = coulAvis;')
@@ -1468,24 +1614,45 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('if (AUTO.surveiller > 0) { raisons.push("⚠ " + AUTO.surveiller + " point(s) à surveiller selon Windows"); }')
     [void]$sb.AppendLine('if (pbGraves > 0) { raisons.push("✕ " + pbGraves + " problème(s) sérieux constaté(s) à l''inspection"); }')
     [void]$sb.AppendLine('if (pbLegers > 0) { raisons.push("• " + pbLegers + " anomalie(s) secondaire(s) constatée(s)"); }')
-    [void]$sb.AppendLine('var restants = NBPOINTS - decides - so;')
-    [void]$sb.AppendLine('if (restants > 0 && (decides > 0 || so > 0)) { raisons.push("• " + restants + " point(s) pas encore vérifié(s)"); }')
-    [void]$sb.AppendLine('if (DOS.prix) { raisons.push("💰 Prix demandé : " + DOS.prix + " " + DOS.devise + " — à comparer à l''état général et au marché"); }')
+    [void]$sb.AppendLine('var restants = NBPOINTS - decides;')
+    [void]$sb.AppendLine('if (restants > 0 && decides > 0) { raisons.push("• " + restants + " point(s) pas encore évalué(s)"); }')
+    [void]$sb.AppendLine('if (DOS.prix) { raisons.push("💰 Prix demandé : " + DOS.prix + " " + symboleDevise() + " — voir l''estimation ci-dessus"); }')
     [void]$sb.AppendLine('if (AUTO.indisponibles > 0) { raisons.push("○ " + AUTO.indisponibles + " information(s) indisponible(s) — pas une panne"); }')
-    [void]$sb.AppendLine('if (decides > 0 && restants === 0 && ptsPb === 0 && AUTO.echecs === 0) { raisons.unshift("✔ Inspection complète, sans anomalie constatée"); }')
+    [void]$sb.AppendLine('if (decides > 0 && restants === 0 && pbGraves + pbLegers === 0 && AUTO.echecs === 0) { raisons.unshift("✔ Inspection complète, sans anomalie constatée"); }')
     [void]$sb.AppendLine('var ul = document.getElementById("raisons"); ul.innerHTML = "";')
     [void]$sb.AppendLine('raisons.forEach(function(t){ var li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });')
-    [void]$sb.AppendLine('var verif = 0; for (var k = 0; k < POIDS.length; k++) { if (etat[k] === "ok" || etat[k] === "pb") { verif++; } }')
-    [void]$sb.AppendLine('document.getElementById("inspectProgress").textContent = verif + " point" + (verif > 1 ? "s" : "") + " vérifié" + (verif > 1 ? "s" : "") + " sur " + NBPOINTS + (so > 0 ? " (" + so + " sans objet)" : "");')
-    [void]$sb.AppendLine('document.getElementById("inspectBar").style.width = Math.round(100 * (verif + so) / NBPOINTS) + "%";')
+    [void]$sb.AppendLine('document.getElementById("inspectProgress").textContent = decides + " point" + (decides > 1 ? "s" : "") + " évalué" + (decides > 1 ? "s" : "") + " sur " + NBPOINTS;')
+    [void]$sb.AppendLine('document.getElementById("inspectBar").style.width = Math.round(100 * decides / NBPOINTS) + "%";')
+    [void]$sb.AppendLine('majEstimation();')
+    [void]$sb.AppendLine('}')
+    [void]$sb.AppendLine('function majEstimation(){')
+    [void]$sb.AppendLine('var e = estimerValeur(); ESTIM.valeur = e.valeur; ESTIM.reps = totalReps(); ESTIM.net = Math.max(0, e.valeur - ESTIM.reps); ESTIM.conseil = Math.round(ESTIM.net * 0.9);')
+    [void]$sb.AppendLine('var s = symboleDevise();')
+    [void]$sb.AppendLine('document.getElementById("valInd").textContent = e.valeur + " " + s + "  (fourchette " + Math.round(e.valeur * 0.85) + " à " + Math.round(e.valeur * 1.15) + ")";')
+    [void]$sb.AppendLine('document.getElementById("valReps").textContent = ESTIM.reps > 0 ? (ESTIM.reps + " " + s) : "aucune";')
+    [void]$sb.AppendLine('document.getElementById("valConseil").textContent = ESTIM.conseil + " " + s;')
+    [void]$sb.AppendLine('document.getElementById("valInd").title = "Détail : " + e.cpu.lib + " (" + e.base + ") + RAM (" + e.ram + ") + stockage (" + e.sto + ") + carte graphique (" + e.gpu + ") + batterie (" + e.bat + ") + état (" + e.etat + ")";')
+    [void]$sb.AppendLine('var vd = document.getElementById("valVerdict");')
+    [void]$sb.AppendLine('if (!DOS.prix) { vd.textContent = "Renseignez le prix demandé pour comparer"; vd.style.backgroundColor = "#94a3b8"; }')
+    [void]$sb.AppendLine('else { var p = parseFloat(DOS.prix); if (isNaN(p)) { return; }')
+    [void]$sb.AppendLine('if (ESTIM.reps > 0) { vd.textContent = "Prix demandé " + p + " " + s + " — après " + ESTIM.reps + " " + s + " de réparations : " + (p - ESTIM.reps) + " " + s + " à comparer au prix conseillé " + ESTIM.conseil + " " + s; }')
+    [void]$sb.AppendLine('else { vd.textContent = "Prix demandé " + p + " " + s + " — prix conseillé " + ESTIM.conseil + " " + s; }')
+    [void]$sb.AppendLine('if (p <= ESTIM.conseil) { vd.textContent += " → BON PRIX"; vd.style.backgroundColor = "#15803D"; }')
+    [void]$sb.AppendLine('else if (p <= ESTIM.net) { vd.textContent += " → À NÉGOCIER"; vd.style.backgroundColor = "#EA7A24"; }')
+    [void]$sb.AppendLine('else { vd.textContent += " → TROP CHER (viser ≤ " + ESTIM.conseil + " " + s + ")"; vd.style.backgroundColor = "#DC2626"; } }')
     [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('var table = document.getElementById("tableInspection");')
-    [void]$sb.AppendLine('table.addEventListener("change", function(e){ var cb = e.target; if (!cb || !cb.classList || !cb.classList.contains("cbox")) { return; } var i = cb.getAttribute("data-case"); var role = cb.getAttribute("data-role"); if (cb.checked) { etat[i] = role; } else if (etat[i] === role) { delete etat[i]; } cases.forEach(function(a){ if (a.getAttribute("data-case") === i) { a.checked = (etat[i] === a.getAttribute("data-role")); } }); appliquerLigne(i); enregistrerInspection(); majBilan(); });')
-    [void]$sb.AppendLine('table.addEventListener("input", function(e){ var inp = e.target; if (!inp || !inp.classList || !inp.classList.contains("note-input")) { return; } var i = inp.getAttribute("data-note"); if (inp.value) { notes[i] = inp.value; } else { delete notes[i]; } enregistrerInspection(); });')
-    [void]$sb.AppendLine('document.getElementById("f-effacer").addEventListener("click", function(){ if (!window.confirm("Effacer toutes les cases cochées et les notes de l''inspection ?")) { return; } etat = {}; notes = {}; cases.forEach(function(cb){ cb.checked = false; }); Array.prototype.forEach.call(document.querySelectorAll("input.note-input"), function(inp){ inp.value = ""; }); Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ tr.classList.remove("sweep-ok","sweep-pb","ligne-ok","ligne-pb","ligne-so"); }); enregistrerInspection(); majBilan(); });')
+    [void]$sb.AppendLine('table.addEventListener("input", function(e){')
+    [void]$sb.AppendLine('var t = e.target; if (!t || !t.classList) { return; }')
+    [void]$sb.AppendLine('if (t.classList.contains("bareme")) { var i = t.getAttribute("data-bareme"); var v = parseInt(t.value, 10); if (v > 0) { evals[i] = v; } else { delete evals[i]; } appliquerBareme(i, true); enregistrerInspection(); majBilan(); }')
+    [void]$sb.AppendLine('else if (t.classList.contains("note-input")) { var j = t.getAttribute("data-note"); if (t.value) { notes[j] = t.value; } else { delete notes[j]; } enregistrerInspection(); }')
+    [void]$sb.AppendLine('});')
+    [void]$sb.AppendLine('document.getElementById("f-effacer").addEventListener("click", function(){ if (!window.confirm("Effacer toutes les évaluations et les notes de l''inspection ?")) { return; } evals = {}; notes = {}; baremes.forEach(function(sl){ sl.value = 0; }); Array.prototype.forEach.call(document.querySelectorAll("input.note-input"), function(inp){ inp.value = ""; }); Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ tr.classList.remove("sweep","ligne-1","ligne-2","ligne-3","ligne-4","ligne-5"); }); enregistrerInspection(); majBilan(); });')
     [void]$sb.AppendLine('chargerDossier();')
+    [void]$sb.AppendLine('chargerReps();')
+    [void]$sb.AppendLine('dessinerReps();')
     [void]$sb.AppendLine('chargerInspection();')
-    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ appliquerLigne(tr.getAttribute("data-i")); });')
+    [void]$sb.AppendLine('baremes.forEach(function(sl){ appliquerBareme(sl.getAttribute("data-bareme"), false); });')
     [void]$sb.AppendLine('majBilan();')
     [void]$sb.AppendLine('premierChargement = false;')
     [void]$sb.AppendLine('})();')
@@ -1518,6 +1685,389 @@ function Publish-RapportAutomatique {
         }
     }
     return $null
+}
+
+function Show-TestClavier {
+    try {
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction SilentlyContinue
+
+        $azerty = $true
+        try {
+            $lang = [string][System.Windows.Input.InputLanguageManager]::Current.CurrentInputLanguage.Name
+            if ($lang -and $lang -notlike 'fr*') { $azerty = $false }
+        } catch { }
+
+        if ($azerty) {
+            $lignes = @(
+                @( @('Escape','Échap',64), @('F1','F1',42), @('F2','F2',42), @('F3','F3',42), @('F4','F4',42), @('F5','F5',42), @('F6','F6',42), @('F7','F7',42), @('F8','F8',42), @('F9','F9',42), @('F10','F10',42), @('F11','F11',42), @('F12','F12',42) ),
+                @( @('Oem3','²',42), @('D1','& 1',42), @('D2','é 2',42), @('D3','" 3',42), @('D4',''' 4',42), @('D5','( 5',42), @('D6','- 6',42), @('D7','è 7',42), @('D8','_ 8',42), @('D9','ç 9',42), @('D0','à 0',42), @('OemPlus',') °',42), @('Backspace','⌫ Retour arrière',96) ),
+                @( @('Tab','Tab ⇥',66), @('Q','A',42), @('W','Z',42), @('E','E',42), @('R','R',42), @('T','T',42), @('Y','Y',42), @('U','U',42), @('I','I',42), @('O','O',42), @('P','P',42), @('Oem4','^ ¨',42), @('Oem5','$ £',42), @('OemBackslash','* µ',42), @('Return','Entrée ⏎',72) ),
+                @( @('Capital','Verr Maj',66), @('A','Q',42), @('S','S',42), @('D','D',42), @('F','F',42), @('G','G',42), @('H','H',42), @('J','J',42), @('K','K',42), @('L','L',42), @('Oem1','M',42), @('Oem7','ù %',42) ),
+                @( @('LeftShift','Maj ⇧',88), @('Z','W',42), @('X','X',42), @('C','C',42), @('V','V',42), @('B','B',42), @('N','N',42), @('M',', ?',42), @('OemComma','; .',42), @('OemPeriod',': /',42), @('Oem2','! §',42), @('RightShift','Maj ⇧',88) ),
+                @( @('LeftCtrl','Ctrl',58), @('LWin','Win',48), @('LeftAlt','Alt',48), @('Space','Espace — maintenir puis relâcher',240), @('RightAlt','AltGr',52), @('RightCtrl','Ctrl',58), @('Up','▲',42), @('Left','◀',42), @('Down','▼',42), @('Right','▶',42) )
+            )
+        } else {
+            $lignes = @(
+                @( @('Escape','Esc',64), @('F1','F1',42), @('F2','F2',42), @('F3','F3',42), @('F4','F4',42), @('F5','F5',42), @('F6','F6',42), @('F7','F7',42), @('F8','F8',42), @('F9','F9',42), @('F10','F10',42), @('F11','F11',42), @('F12','F12',42) ),
+                @( @('Oem3','` ~',42), @('D1','1',42), @('D2','2',42), @('D3','3',42), @('D4','4',42), @('D5','5',42), @('D6','6',42), @('D7','7',42), @('D8','8',42), @('D9','9',42), @('D0','0',42), @('OemMinus','- _',42), @('OemPlus','= +',42), @('Backspace','⌫ Backspace',96) ),
+                @( @('Tab','Tab ⇥',66), @('Q','Q',42), @('W','W',42), @('E','E',42), @('R','R',42), @('T','T',42), @('Y','Y',42), @('U','U',42), @('I','I',42), @('O','O',42), @('P','P',42), @('Oem4','[ {',42), @('Oem5','] }',42), @('Return','Enter ⏎',84) ),
+                @( @('Capital','Caps Lock',66), @('A','A',42), @('S','S',42), @('D','D',42), @('F','F',42), @('G','G',42), @('H','H',42), @('J','J',42), @('K','K',42), @('L','L',42), @('Oem1','; :',42), @('Oem7',''' "',42), @('OemBackslash','\ |',42) ),
+                @( @('LeftShift','Shift ⇧',88), @('Z','Z',42), @('X','X',42), @('C','C',42), @('V','V',42), @('B','B',42), @('N','N',42), @('M','M',42), @('OemComma',', <',42), @('OemPeriod','. >',42), @('Oem2','/ ?',42), @('RightShift','Shift ⇧',88) ),
+                @( @('LeftCtrl','Ctrl',58), @('LWin','Win',48), @('LeftAlt','Alt',48), @('Space','Space — press and release',240), @('RightAlt','Alt',52), @('RightCtrl','Ctrl',58), @('Up','▲',42), @('Left','◀',42), @('Down','▼',42), @('Right','▶',42) )
+            )
+        }
+
+        $conv = New-Object System.Windows.Media.BrushConverter
+        $fondBlanc = $conv.ConvertFromString('#FFFFFF')
+        $fondVert = $conv.ConvertFromString('#22A06B')
+        $bordNormal = $conv.ConvertFromString('#CBD5E1')
+
+        $script:TouchesMap = @{}
+        $script:TouchesOk = New-Object System.Collections.Generic.List[string]
+        $totalTouches = 0
+        foreach ($l in $lignes) { $totalTouches += $l.Count }
+
+        $fen = New-Object System.Windows.Window
+        $fen.Title = 'Test du clavier — AchatPC' + $(if ($azerty) { ' (disposition AZERTY)' } else { ' (disposition QWERTY)' })
+        $fen.Width = 1000
+        $fen.Height = 520
+        $fen.WindowStartupLocation = 'CenterScreen'
+        $fen.Background = $conv.ConvertFromString('#F3F5F9')
+
+        $root = New-Object System.Windows.Controls.StackPanel
+        $root.Margin = '12'
+
+        $titre = New-Object System.Windows.Controls.TextBlock
+        $titre.Text = "Appuyez sur chaque touche physique de votre clavier : elle doit devenir verte à l'écran. Testez-en un maximum (lettres, chiffres, espace, Maj, Entrée…). Une touche qui reste blanche alors que vous l'appuyez physiquement est probablement morte."
+        $titre.TextWrapping = 'Wrap'
+        $titre.Margin = '0,0,0,8'
+        $titre.FontSize = 13
+        $root.Children.Add($titre)
+
+        $compteur = New-Object System.Windows.Controls.TextBlock
+        $compteur.Text = ('{0} / {1} touches détectées' -f 0, $totalTouches)
+        $compteur.FontSize = 17
+        $compteur.FontWeight = 'Bold'
+        $compteur.Margin = '0,0,0,10'
+        $root.Children.Add($compteur)
+
+        $scroll = New-Object System.Windows.Controls.ScrollViewer
+        $scroll.VerticalScrollBarVisibility = 'Auto'
+        $bloc = New-Object System.Windows.Controls.StackPanel
+        foreach ($l in $lignes) {
+            $row = New-Object System.Windows.Controls.StackPanel
+            $row.Orientation = 'Horizontal'
+            $row.Margin = '0,0,0,5'
+            foreach ($t in $l) {
+                $b = New-Object System.Windows.Controls.Button
+                $b.Content = $t[1]
+                $b.MinWidth = $t[2]
+                $b.Height = 40
+                $b.Margin = '0,0,4,0'
+                $b.FontSize = 12
+                $b.FontWeight = 'Bold'
+                $b.Background = $fondBlanc
+                $b.BorderBrush = $bordNormal
+                $b.Cursor = 'Hand'
+                $b.IsTabStop = $false
+                $script:TouchesMap[$t[0]] = $b
+                $row.Children.Add($b)
+            }
+            $bloc.Children.Add($row)
+        }
+        $scroll.Content = $bloc
+        $root.Children.Add($scroll)
+
+        $bas = New-Object System.Windows.Controls.StackPanel
+        $bas.Orientation = 'Horizontal'
+        $bas.Margin = '0,10,0,0'
+        $btnEffacer = New-Object System.Windows.Controls.Button
+        $btnEffacer.Content = '♻ Effacer'
+        $btnEffacer.Width = 110
+        $btnEffacer.Height = 30
+        $btnEffacer.Margin = '0,0,8,0'
+        $btnCopier = New-Object System.Windows.Controls.Button
+        $btnCopier.Content = '📋 Copier le résultat'
+        $btnCopier.Width = 170
+        $btnCopier.Height = 30
+        $btnCopier.Margin = '0,0,8,0'
+        $btnFermer = New-Object System.Windows.Controls.Button
+        $btnFermer.Content = 'Terminer'
+        $btnFermer.Width = 110
+        $btnFermer.Height = 30
+        $bas.Children.Add($btnEffacer) | Out-Null
+        $bas.Children.Add($btnCopier) | Out-Null
+        $bas.Children.Add($btnFermer) | Out-Null
+        $root.Children.Add($bas)
+
+        $fen.Content = $root
+
+        $majCompteur = {
+            $compteur.Text = ('{0} / {1} touches détectées' -f $script:TouchesOk.Count, $totalTouches)
+        }
+
+        $fen.Add_KeyDown({
+            param($s, $e)
+            try {
+                $k = $e.Key
+                if ($k -eq [System.Windows.Input.Key]::System) { $k = $e.SystemKey }
+                if ($k -eq [System.Windows.Input.Key]::DeadCharProcessed -or $k -eq [System.Windows.Input.Key]::ImeProcessed) { return }
+                $nom = [string]$k
+                if ($script:TouchesMap.ContainsKey($nom)) {
+                    $b = $script:TouchesMap[$nom]
+                    if (-not $script:TouchesOk.Contains($nom)) {
+                        $script:TouchesOk.Add($nom)
+                        $b.Background = $fondVert
+                        $b.Foreground = $conv.ConvertFromString('#FFFFFF')
+                        & $majCompteur
+                    }
+                }
+            } catch { }
+        })
+
+        $btnEffacer.Add_Click({
+            try {
+                $script:TouchesOk.Clear()
+                foreach ($v in $script:TouchesMap.Values) {
+                    $v.Background = $fondBlanc
+                    $v.Foreground = $conv.ConvertFromString('#172033')
+                }
+                & $majCompteur
+            } catch { }
+        })
+
+        $btnCopier.Add_Click({
+            try {
+                $txt = ('Test du clavier (AchatPC) : {0} / {1} touches détectées. Les touches restées blanches peuvent être mortes ou simplement pas encore testées.' -f $script:TouchesOk.Count, $totalTouches)
+                Set-Clipboard -Value $txt
+                $btnCopier.Content = '✔ Copié !'
+            } catch {
+                $btnCopier.Content = 'Copie impossible'
+            }
+        })
+
+        $btnFermer.Add_Click({ $fen.Close() })
+
+        $fen.Add_ContentRendered({ $fen.Activate(); $fen.Focus() })
+        $null = $fen.ShowDialog()
+    } catch {
+        Write-Journal -Source 'Interface (test clavier)' -Message $_.Exception.Message
+        try { [System.Windows.MessageBox]::Show("Impossible d'ouvrir le test du clavier :`n$($_.Exception.Message)", 'AchatPC — test clavier', 'OK', 'Warning') | Out-Null } catch { }
+    }
+}
+
+function Get-PromptAvisIA {
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine("FICHE TECHNIQUE :")
+    foreach ($k in $script:FicheTech.Keys) { [void]$sb.AppendLine(("- {0} : {1}" -f $k, $script:FicheTech[$k])) }
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine(("ETAT GENERAL : {0}/100" -f (Get-EtatGeneral -Resultats $script:ResultatsFinaux).Score))
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine("CONTROLES REALISES :")
+    foreach ($res in $script:ResultatsFinaux) {
+        [void]$sb.AppendLine(("- [{0}] {1} : {2}" -f $res.Statut, $res.Nom, $res.Resume))
+        foreach ($a in @($res.Alertes)) { [void]$sb.AppendLine(("    alerte : {0}" -f $a)) }
+    }
+    return $sb.ToString()
+}
+
+function Invoke-AvisIA {
+    try {
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction SilentlyContinue
+        if (-not $script:ResultatsFinaux) {
+            [System.Windows.MessageBox]::Show("Les contrôles ne sont pas encore terminés : attendez la fin du diagnostic avant de demander l'avis IA.", 'AchatPC — avis IA', 'OK', 'Information') | Out-Null
+            return
+        }
+
+        $providers = @(
+            @{ Nom = 'Mistral (api.mistral.ai) — niveau gratuit'; Url = 'https://api.mistral.ai/v1/chat/completions'; Modele = 'mistral-small-latest' },
+            @{ Nom = 'OpenRouter (openrouter.ai) — modèles gratuits'; Url = 'https://openrouter.ai/api/v1/chat/completions'; Modele = 'mistralai/mistral-small-3.2-24b-instruct:free' }
+        )
+
+        $cleMemorisee = $null
+        try {
+            $fichierCle = Join-Path $env:LOCALAPPDATA 'AchatPC\cle_ia.txt'
+            if (Test-Path $fichierCle) { $cleMemorisee = (Get-Content -LiteralPath $fichierCle -Raw).Trim() }
+        } catch { }
+
+        $conv = New-Object System.Windows.Media.BrushConverter
+        $fen = New-Object System.Windows.Window
+        $fen.Title = 'AchatPC — Avis IA (en ligne, facultatif)'
+        $fen.Width = 560
+        $fen.Height = 420
+        $fen.WindowStartupLocation = 'CenterScreen'
+        $fen.Background = $conv.ConvertFromString('#F3F5F9')
+        $fen.WindowStyle = 'ToolWindow'
+
+        $root = New-Object System.Windows.Controls.StackPanel
+        $root.Margin = '16'
+
+        $txt = New-Object System.Windows.Controls.TextBlock
+        $txt.TextWrapping = 'Wrap'
+        $txt.Margin = '0,0,0,12'
+        $txt.Text = "Cette étape utilise Internet (uniquement sur votre clic) pour demander l'avis d'un assistant IA gratuit sur cette machine. Il faut une clé API gratuite personnelle : Mistral (console.mistral.ai) ou OpenRouter (openrouter.ai). Les numéros de série ne sont jamais envoyés. AchatPC n'envoie rien sans votre action."
+        $root.Children.Add($txt) | Out-Null
+
+        function NouveauLabel($t) { $l = New-Object System.Windows.Controls.TextBlock; $l.Text = $t; $l.FontSize = 12; $l.FontWeight = 'Bold'; $l.Margin = '0,8,0,3'; return $l }
+
+        $root.Children.Add((NouveauLabel 'Fournisseur')) | Out-Null
+        $cboProvider = New-Object System.Windows.Controls.ComboBox
+        $cboProvider.Height = 30
+        foreach ($p in $providers) { $cboProvider.Items.Add($p.Nom) | Out-Null }
+        $cboProvider.SelectedIndex = 0
+        $root.Children.Add($cboProvider) | Out-Null
+
+        $root.Children.Add((NouveauLabel 'Clé API (commence par un espace si vous préférez la coller à chaque fois)')) | Out-Null
+        $txtCle = New-Object System.Windows.Controls.PasswordBox
+        $txtCle.Height = 30
+        $root.Children.Add($txtCle) | Out-Null
+
+        $root.Children.Add((NouveauLabel 'Modèle (laisser par défaut sauf besoin particulier)')) | Out-Null
+        $txtModele = New-Object System.Windows.Controls.TextBox
+        $txtModele.Height = 30
+        $txtModele.Text = $providers[0].Modele
+        $root.Children.Add($txtModele) | Out-Null
+
+        $cboProvider.Add_SelectionChanged({
+            try { $txtModele.Text = $providers[$cboProvider.SelectedIndex].Modele } catch { }
+        })
+
+        $root.Children.Add((NouveauLabel 'Prix demandé (facultatif, en devise de votre choix)')) | Out-Null
+        $txtPrix = New-Object System.Windows.Controls.TextBox
+        $txtPrix.Height = 30
+        $root.Children.Add($txtPrix) | Out-Null
+
+        $chkMemoriser = New-Object System.Windows.Controls.CheckBox
+        $chkMemoriser.Content = 'Mémoriser la clé sur ce PC (fichier local %LOCALAPPDATA%\AchatPC — décochez sur un PC inconnu)'
+        $chkMemoriser.Margin = '0,10,0,0'
+        $root.Children.Add($chkMemoriser) | Out-Null
+
+        if ($cleMemorisee) {
+            $parties = $cleMemorisee -split '\|', 3
+            if ($parties.Count -ge 3) {
+                for ($i = 0; $i -lt $providers.Count; $i++) { if ($providers[$i].Url -eq $parties[0]) { $cboProvider.SelectedIndex = $i } }
+                if ($parties[1]) { $txtModele.Text = $parties[1] }
+                $txtCle.Password = $parties[2]
+                $chkMemoriser.IsChecked = $true
+            }
+        }
+
+        $bas = New-Object System.Windows.Controls.StackPanel
+        $bas.Orientation = 'Horizontal'
+        $bas.Margin = '0,16,0,0'
+        $btnLancer = New-Object System.Windows.Controls.Button
+        $btnLancer.Content = '🤖 Demander l''avis IA'
+        $btnLancer.Width = 190
+        $btnLancer.Height = 34
+        $btnLancer.Background = $conv.ConvertFromString('#2563EB')
+        $btnLancer.Foreground = $conv.ConvertFromString('#FFFFFF')
+        $btnLancer.FontWeight = 'Bold'
+        $btnLancer.Margin = '0,0,10,0'
+        $btnAnnuler = New-Object System.Windows.Controls.Button
+        $btnAnnuler.Content = 'Annuler (rester hors ligne)'
+        $btnAnnuler.Width = 200
+        $btnAnnuler.Height = 34
+        $bas.Children.Add($btnLancer) | Out-Null
+        $bas.Children.Add($btnAnnuler) | Out-Null
+        $root.Children.Add($bas) | Out-Null
+
+        $fen.Content = $root
+
+        $btnAnnuler.Add_Click({ $fen.DialogResult = $false; $fen.Close() })
+
+        $btnLancer.Add_Click({
+            try {
+                $cle = $txtCle.Password.Trim()
+                if (-not $cle) {
+                    [System.Windows.MessageBox]::Show("Saisissez votre clé API gratuite (ou annulez pour rester hors ligne).", 'AchatPC — avis IA', 'OK', 'Information') | Out-Null
+                    return
+                }
+                $idx = $cboProvider.SelectedIndex
+                if ($idx -lt 0 -or $idx -ge $providers.Count) { $idx = 0 }
+                $provider = $providers[$idx]
+                $modele = $txtModele.Text.Trim()
+                if (-not $modele) { $modele = $provider.Modele }
+
+                if ($chkMemoriser.IsChecked) {
+                    try {
+                        $dossierCle = Join-Path $env:LOCALAPPDATA 'AchatPC'
+                        if (-not (Test-Path $dossierCle)) { New-Item -ItemType Directory -Path $dossierCle -Force | Out-Null }
+                        Set-Content -LiteralPath (Join-Path $dossierCle 'cle_ia.txt') -Value ("{0}|{1}|{2}" -f $provider.Url, $modele, $cle) -Encoding UTF8
+                    } catch { }
+                } else {
+                    try { Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'AchatPC\cle_ia.txt') -ErrorAction SilentlyContinue } catch { }
+                }
+
+                $btnLancer.IsEnabled = $false
+                $btnLancer.Content = '⏳ Analyse en cours…'
+                $fen.Cursor = 'Wait'
+                $null = $fen.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+
+                $anciennesSeries = $script:MasquerSeries
+                $script:MasquerSeries = $true
+                $donnees = Get-PromptAvisIA
+                $script:MasquerSeries = $anciennesSeries
+                $prixTxt = ''
+                if ($txtPrix.Text.Trim()) { $prixTxt = ("`nPRIX DEMANDE PAR LE VENDEUR : {0}" -f $txtPrix.Text.Trim()) }
+
+                $systeme = "Tu es un expert francophone de l'achat de PC d'occasion. On te donne le résultat de contrôles techniques automatisés (Windows) d'une machine à vendre. Réponds en français, en Markdown simple, avec ces sections : 1) Ce qui est bon (bref), 2) Points de vigilance (avec gravité), 3) Questions à poser au vendeur, 4) Évaluation du prix demandé si fourni (raisonnable / à négocier / trop cher, avec un ordre de grandeur chiffré prudent), 5) Verdict final en une phrase. Reste factuel : les statuts Indisponible ne sont pas des pannes. Ne prétends pas connaître des informations que tu n'as pas."
+
+                $corps = @{
+                    model       = $modele
+                    messages    = @(
+                        @{ role = 'system'; content = $systeme }
+                        @{ role = 'user'; content = ($donnees + $prixTxt) }
+                    )
+                    temperature = 0.4
+                    max_tokens  = 1200
+                }
+                $json = $corps | ConvertTo-Json -Depth 6
+                $octets = [System.Text.Encoding]::UTF8.GetBytes($json)
+
+                $reponse = Invoke-RestMethod -Uri $provider.Url -Method Post -TimeoutSec 120 `
+                    -Headers @{ Authorization = ("Bearer {0}" -f $cle) } `
+                    -ContentType 'application/json; charset=utf-8' -Body $octets
+
+                $texte = ''
+                if ($reponse.choices -and $reponse.choices.Count -gt 0 -and $reponse.choices[0].message) {
+                    $texte = [string]$reponse.choices[0].message.content
+                }
+                if (-not $texte) { throw "L'IA n'a renvoyé aucun contenu." }
+
+                $script:AvisIA = $texte
+                $fen.DialogResult = $true
+                $fen.Close()
+            } catch {
+                $btnLancer.IsEnabled = $true
+                $btnLancer.Content = '🤖 Demander l''avis IA'
+                $fen.Cursor = 'Arrow'
+                $msg = $_.Exception.Message
+                if ($msg -match 'name|resolve|connect|timeout|impossible de résoudre|Le nom distant') {
+                    $msg = "Impossible de joindre le service : le PC n'a peut-être pas accès à Internet. L'avis IA est facultatif, tout le reste d'AchatPC fonctionne hors ligne.`n`n" + $msg
+                } elseif ($msg -match '401|403|Unauthorized|Forbidden') {
+                    $msg = "Clé API refusée (401/403) : vérifiez la clé et le fournisseur.`n`n" + $msg
+                }
+                [System.Windows.MessageBox]::Show("L'avis IA a échoué :`n`n$msg", 'AchatPC — avis IA', 'OK', 'Warning') | Out-Null
+            }
+        })
+
+        $ok = $false
+        try { $ok = $fen.ShowDialog() } catch { }
+        if ($ok -and $script:AvisIA) {
+            Show-FenetreTexte -Titre 'AchatPC — Avis IA (en ligne)' -Contenu $script:AvisIA -AvecEnregistrement $true -NomFichierSuggest ('Avis_IA_{0}.txt' -f (Get-Date -Format 'yyyyMMdd_HHmm'))
+            $rep = [System.Windows.MessageBox]::Show("Voulez-vous générer un nouveau rapport HTML qui inclut cet avis IA ?", 'AchatPC — avis IA', 'YesNo', 'Question')
+            if ($rep -eq 'Yes') {
+                $chemin = Publish-RapportAutomatique -Resultats $script:ResultatsFinaux -ResumeMachine $script:ResumeMachine
+                if ($chemin) {
+                    $script:DernierRapport = $chemin
+                    [System.Windows.MessageBox]::Show("Nouveau rapport généré avec l'avis IA :`n$chemin", 'AchatPC — rapport mis à jour', 'OK', 'Information') | Out-Null
+                }
+            }
+        }
+    } catch {
+        Write-Journal -Source 'Interface (avis IA)' -Message $_.Exception.Message
+        try { [System.Windows.MessageBox]::Show("Impossible d'ouvrir l'avis IA :`n$($_.Exception.Message)", 'AchatPC', 'OK', 'Warning') | Out-Null } catch { }
+    }
 }
 
 function Save-FichierRapport {
@@ -1637,11 +2187,14 @@ function Invoke-AutoTest {
         (New-Resultat -Nom 'Processeur' -Statut 'Reussi' -Resume 'Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz' `
             -Texte "Modèle             : Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz`nCœurs              : 4 — threads : 8`nFréquence          : 1,8 GHz (fréquence maximale)`nTempérature : non exposée par ce matériel (très courant, pas une panne)." `
             -Alertes @()),
-        (New-Resultat -Nom 'Batterie' -Statut 'Surveiller' -Resume 'batterie présente — santé 72 %' `
-            -Texte "Présence          : batterie détectée`nCharge actuelle   : 88 % au moment du contrôle`nCapacité nominale : 41600 mWh`nCapacité actuelle : 29952 mWh (pleine charge)`nSanté             : 72 % de la capacité d'origine`nCycles de charge  : 612" `
-            -Alertes @("Batterie usée : elle ne tient plus que 72 % de sa capacité d'origine. Gravité : moyenne. À faire : tester l'autonomie réelle avec le vendeur (débrancher le chargeur 15 minutes).")),
-        (New-Resultat -Nom 'Stockage' -Statut 'Reussi' -Resume '1 disque(s) : SSD' `
-            -Texte "Disque 0 : SAMSUNG MZVLB512HAJQ-000L7 — 476,94 Go — SSD NVMe`n   Interface : NVMe — numéro de série : {SERIE:S3XNX0AB123456}`n   Santé     : sain selon Windows`n   Volume C: — NTFS — 205 Go libres sur 477 Go (43 %)" `
+        (New-Resultat -Nom 'Batterie' -Statut 'Surveiller' -Resume '2 batteries — santé globale 68 %' `
+            -Texte "Présence          : 2 batteries détectées`nCharge / état (Win32_Battery) : 88 % — partiellement chargée`nCapacités batterie 1 : nominale 24 200 mWh — pleine charge 16 940 mWh`n   Cycles de charge : 612`nCapacités batterie 2 : nominale 19 200 mWh — pleine charge 13 440 mWh`nSANTÉ GLOBALE    : 68 % (somme des 2 blocs : 43 400 mWh d'origine, 30 380 mWh actuels)" `
+            -Alertes @("Batterie usée : elle ne tient plus que 68 % de sa capacité d'origine. Gravité : moyenne. À faire : tester l'autonomie réelle avec le vendeur (débrancher le chargeur 15 minutes).")),
+        (New-Resultat -Nom 'Stockage' -Statut 'Reussi' -Resume '2 disque(s) : NVMe, HDD' `
+            -Texte "Disque 0 : SAMSUNG MZVLB512HAJQ-000L7 — 476,94 Go — SSD NVMe`n   Interface : NVMe — numéro de série : {SERIE:S3XNX0AB123456}`n   Santé     : sain selon Windows`n   Volume C: — NTFS — 205 Go libres sur 477 Go (43 %)`n`nDisque 1 : HGST HTS541010A9E680 — 931,51 Go — disque mécanique (HDD)`n   Interface : SATA — numéro de série : {SERIE:JA1000XYZ98765}`n   Santé     : sain selon Windows`n   Volume D: — NTFS — 640 Go libres sur 932 Go (69 %)" `
+            -Alertes @()),
+        (New-Resultat -Nom 'Graphique et écran' -Statut 'Reussi' -Resume 'Intel(R) UHD Graphics 620 + NVIDIA GeForce MX150' `
+            -Texte "Carte             : Intel(R) UHD Graphics 620`nMémoire vidéo     : mémoire vidéo non communiquée (courant, pas une panne)`nRésolution active : 1920 x 1080 x 4294967296 couleurs`nPilote            : pilote 27.20.100.8681 (du 12/11/2020)`n`nCarte             : NVIDIA GeForce MX150`nMémoire vidéo     : 2,00 Go`nRésolution active : résolution active non communiquée (normal si aucune session ouverte)`nPilote            : pilote 27.21.14.5671 (du 21/09/2020)`n`nÉcrans détectés   : écran 1 : 1920 x 1080 (principal) — écran 2 : 2560 x 1440" `
             -Alertes @()),
         (New-Resultat -Nom 'Journal système (arrêts inattendus)' -Statut 'Reussi' -Resume 'aucun arrêt inattendu ni écran bleu en 30 jours' `
             -Texte "Arrêts inattendus (coupure d'alimentation, blocage) sur les 30 DERNIERS JOURS : 0`n   Aucun arrêt inattendu enregistré sur la période.`nÉcrans bleus (BSOD) enregistrés sur les 30 DERNIERS JOURS : 0`n   Aucun écran bleu enregistré sur la période." `
@@ -1658,10 +2211,18 @@ function Invoke-AutoTest {
         'Modèle'        = 'ExempleBook 14'
         'Type'          = 'Portable (ordinateur avec batterie)'
         'Processeur'    = 'Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz'
-        'Mémoire (RAM)' = '16 Go'
-        'Stockage'      = '1 disque(s) : SSD — SAMSUNG MZVLB512HAJQ-000L7 (476,94 Go)'
-        'Graphique'     = 'Intel(R) UHD Graphics 620'
-        'Batterie'      = 'batterie présente — santé 72 %'
+        'Mémoire (RAM)' = '16 Go (2 sur 4 emplacement(s) occupé(s))'
+        'Stockage'      = '2 disque(s) : NVMe, HDD — SAMSUNG MZVLB512HAJQ-000L7 (476,94 Go) ; HGST HTS541010A9E680 (931,51 Go)'
+        'Graphique'     = 'Intel(R) UHD Graphics 620 + NVIDIA GeForce MX150'
+        'Batterie'      = '2 batterie(s) — santé globale 68 %'
+    }
+    $script:SpecsTechniques = @{
+        'cpu'           = 'Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz'
+        'ramGo'         = 16
+        'stockageType'  = 'NVMe'
+        'stockageGo'    = 1408
+        'gpuDedie'      = $true
+        'batterieSante' = 68
     }
     $txt = ConvertTo-RapportTexte -Resultats $res -ResumeMachine $machineTxt
     $html = ConvertTo-RapportHtml -Resultats $res -ResumeMachine $machineTxt
@@ -1863,6 +2424,8 @@ function Start-Interface {
       <Button x:Name="BoutonFiche" Content="📋 Copier la fiche technique" Width="185" Margin="0,0,8,4"/>
       <Button x:Name="BoutonBatterie" Content="🔋 Rapport batterie détaillé" Width="195" Margin="0,0,8,4"/>
       <Button x:Name="BoutonChecklist" Content="🖐 Inspection physique" Width="160" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonClavier" Content="⌨ Tester le clavier" Width="160" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonIA" Content="🤖 Avis IA (en ligne)" Width="160" Margin="0,0,8,4"/>
       <Button x:Name="BoutonJournal" Content="🧪 Journal de diagnostic" Width="170" Margin="0,0,8,4"/>
       <Button x:Name="BoutonAdmin" Content="⚙ Relancer en administrateur" Width="195" Margin="0,0,8,4"/>
     </WrapPanel>
@@ -1895,6 +2458,8 @@ function Start-Interface {
     $script:BoutonFiche      = $script:Fenetre.FindName('BoutonFiche')
     $script:BoutonBatterie   = $script:Fenetre.FindName('BoutonBatterie')
     $script:BoutonChecklist  = $script:Fenetre.FindName('BoutonChecklist')
+    $script:BoutonClavier    = $script:Fenetre.FindName('BoutonClavier')
+    $script:BoutonIA         = $script:Fenetre.FindName('BoutonIA')
     $script:BoutonJournal    = $script:Fenetre.FindName('BoutonJournal')
     $script:BoutonAdmin      = $script:Fenetre.FindName('BoutonAdmin')
 
@@ -1933,6 +2498,8 @@ function Start-Interface {
         catch { [System.Windows.MessageBox]::Show($_.Exception.Message, 'AchatPC — erreur', 'OK', 'Warning') | Out-Null }
     })
     $script:BoutonBatterie.Add_Click({ Save-RapportBatterieDetaille })
+    $script:BoutonClavier.Add_Click({ Show-TestClavier })
+    $script:BoutonIA.Add_Click({ Invoke-AvisIA })
     $script:BoutonOuvrirRapport.Add_Click({
         try {
             if ($script:DernierRapport -and (Test-Path -LiteralPath $script:DernierRapport)) {

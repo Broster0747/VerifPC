@@ -53,12 +53,20 @@ est en lecture seule, il est placé dans le dossier temporaire de Windows). Ce r
   plusieurs PC ;
 - un **dossier d'achat facultatif** : **prix demandé, devise** (€, $, £, CHF, DH, DA, DT, FCFA…),
   vendeur et commentaire — tout reste dans votre navigateur, rien n'est transmis ;
-- la **check-list physique** est cochable à l'écran avec **trois cases par ligne** : **OK** (la ligne
-  se remplit d'une lumière verte animée), **Problème** (croix rouge) et **Sans objet**, plus une
-  **note facultative** par point ; tout est **mémorisé** dans le navigateur ;
-- le panneau **« Bilan complet & avis final »** se met à jour **en direct** avec vos cases : score
-  d'inspection, score global combiné (70 % automatique + 30 % inspection), **avis d'achat final**
-  (Bon candidat / À négocier / À éviter / Bilan provisoire) et la liste des raisons qui l'expliquent ;
+- la **check-list physique** avec un **curseur de 1 à 5 par point** (1 = très mauvais → 5 =
+  excellent, 0 = non évalué) : la ligne se colore et s'anime, la note est **mémorisée** dans le
+  navigateur, et les points importants (écran, ports, ventilation, chargeur) pèsent plus lourd
+  dans le score ;
+- le panneau **« Bilan complet & avis final »** se met à jour **en direct** avec vos curseurs :
+  score d'inspection, score global combiné (70 % automatique + 30 % inspection), **avis d'achat
+  final** (Bon candidat / À négocier / À éviter / Bilan provisoire) et la liste des raisons ;
+- la section **« Prix, réparations et estimation »** : saisissez le prix demandé (avec la devise de
+  votre choix), listez les réparations à prévoir — AchatPC calcule une **valeur indicative** de la
+  machine (processeur, RAM, stockage, carte graphique, état), le **total des réparations**, et un
+  **prix d'achat raisonnable conseillé**, comparé au prix demandé (BON PRIX / À NÉGOCIER / TROP
+  CHER). L'estimation est indicative : comparez toujours avec les annonces de votre région ;
+- la section **« Avis IA »** apparaît uniquement si vous l'avez demandée depuis la fenêtre
+  (bouton **🤖 Avis IA (en ligne)**, voir ci-dessous) ;
 - un bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression ; utilisez
   « Enregistrer en PDF » de votre navigateur si besoin).
 
@@ -68,6 +76,16 @@ En bas de la fenêtre, les boutons permettent en plus :
 - **Enregistrer le rapport HTML** — rapport coloré, imprimable, avec la liste de contrôle physique.
 - **Ouvrir le rapport / Ouvrir le dossier** — rouvrez le dernier rapport ou son dossier.
 - **Copier la fiche technique** — copie les caractéristiques principales dans le presse-papiers.
+- **Tester le clavier** — un clavier complet s'affiche à l'écran : appuyez sur chaque touche
+  physique, elle devient **verte** si Windows la détecte. Une touche qui reste blanche alors que
+  vous appuyez dessus est probablement morte. Le bouton « Copier le résultat » vous donne le
+  décompte à recopier dans la note « Clavier » du rapport (disposition AZERTY détectée
+  automatiquement, sinon QWERTY).
+- **Avis IA (en ligne)** — **le seul bouton qui utilise Internet, et uniquement sur votre clic** :
+  il envoie la fiche technique et le résumé des contrôles (jamais les numéros de série, jamais de
+  donnée personnelle) à un assistant IA gratuit (Mistral ou OpenRouter, avec votre clé API
+  gratuite personnelle) et renvoie : points de vigilance, questions à poser au vendeur,
+  évaluation du prix demandé et verdict. Sans clic, AchatPC reste 100 % hors ligne.
 - **Rapport batterie détaillé** — génère le rapport officiel de Windows (puissance d'origine, capacité
   actuelle, historique d'utilisation), à ouvrir dans un navigateur.
 - **Inspection physique** — liste de contrôle à faire à la main (écran, clavier, ports, etc.).
@@ -91,12 +109,13 @@ cliquez sur **« Relancer en administrateur »** (une confirmation Windows s'aff
 ## 5. Inspection physique (indispensable)
 
 Beaucoup de défauts d'occasion ne se voient pas dans Windows : AchatPC fournit donc une **liste de
-contrôle physique** de 13 points à cocher devant le vendeur, chacun avec sa case **OK**, **Problème**
-ou **Sans objet** et une note facultative : écran, châssis, charnières, clavier, pavé tactile, ports
-USB, sortie vidéo, audio, webcam, microphone, ventilation, chargeur, batterie. Cochez-la directement
-dans le rapport HTML : le **bilan et l'avis d'achat final se recalculent en direct**, et « 7 points
-vérifiés sur 13 » s'affiche en haut du tableau. Les points les plus importants (écran, ports,
-ventilation, chargeur) pèsent plus lourd dans le score que les points secondaires.
+contrôle physique** de 13 points, chacun noté avec un **curseur de 1 à 5** (1 = très mauvais,
+2 = mauvais, 3 = moyen, 4 = bon, 5 = excellent ; 0 = non évalué) : écran, châssis, charnières,
+clavier, pavé tactile, ports USB, sortie vidéo, audio, webcam, microphone, ventilation, chargeur,
+batterie. Utilisez le bouton **« Tester le clavier »** de la fenêtre pour tester les touches une
+par une. Le **bilan et l'avis d'achat final se recalculent en direct**, et « X points évalués sur
+13 » s'affiche en haut du tableau. Les points les plus importants pèsent plus lourd que les
+secondaires, et une note de 1 ou 2 sur un point important plafonne l'état général de la machine.
 
 ## 6. En cas de problème
 
