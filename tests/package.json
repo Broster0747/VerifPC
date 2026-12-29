@@ -1,0 +1,13 @@
+{
+  "name": "achatpc-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Harnais de tests du rapport HTML d'AchatPC (jsdom)",
+  "type": "module",
+  "scripts": {
+    "test": "node harnais_rapport.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.0"
+  }
+}

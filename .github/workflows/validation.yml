@@ -1,0 +1,24 @@
+name: Validation AchatPC
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Dépendances du harnais (jsdom)
+        run: npm --prefix tests install --no-audit --no-fund
+
+      - name: Validation complète (syntaxe + audit + AutoTest + harnais JS)
+        run: pwsh -NoProfile -File tests/valider.ps1
