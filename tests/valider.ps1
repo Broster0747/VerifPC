@@ -35,7 +35,7 @@ $errs = $null
 [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errs) | Out-Null
 Verifier 'Syntaxe PowerShell' ($errs.Count -eq 0) (($errs | Select-Object -First 3 | ForEach-Object { $_.Message }) -join ' | ')
 
-# 2. Audit statique du dépôt
+# 2. Audit statique du dépôt + tests unitaires licences
 $audit = Join-Path $PSScriptRoot '..' | Join-Path -ChildPath 'outils' | Join-Path -ChildPath 'audit_depot.ps1'
 if (Test-Path $audit) {
     & $audit
@@ -43,6 +43,9 @@ if (Test-Path $audit) {
 } else {
     Verifier 'Audit statique du dépôt' $false "script introuvable : $audit"
 }
+Write-Host '--- Tests unitaires licences/crédits ---' -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot 'test_licences.ps1')
+Verifier 'Tests unitaires licences' ($LASTEXITCODE -eq 0) "échecs : $LASTEXITCODE"
 
 # 3. Génération du rapport d'exemple (-AutoTest)
 $dossierTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } elseif ($env:TEMP) { $env:TEMP } else { '/tmp' }
@@ -61,6 +64,42 @@ if (Test-Path $rapportHtml) {
     Verifier 'Rapport : estimation de prix présente' ($html -match 'valInd' -and $html -match 'valConseil')
     Verifier 'Rapport : section avis IA présente' ($html -match 'avis-ia' -or $html -match 'Avis IA')
     Verifier 'Rapport : mentions de non-garantie' ($html -match 'indicatif|non-garantie|à confirmer|ne constitue pas' )
+    Verifier 'Rapport : bande de marque blanche (démo AutoTest)' ($html -match 'boutique-band')
+    Verifier 'Rapport : bandeau juridique durci' ($html -match 'bandeau-legal')
+
+    # Intégration licences : 1re exécution → rapport gratuit ; état forcé à 5 → filigrane
+    $envLocalAppData = $env:LOCALAPPDATA
+    $dossierLicence = Join-Path ([System.IO.Path]::GetTempPath()) ("valider_licence_" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dossierLicence -Force | Out-Null
+    $env:LOCALAPPDATA = $dossierLicence
+    try {
+        Push-Location $dossierLicence
+        try     { & $script -SansInterface *> $null } finally { Pop-Location }
+        $rapports = Get-ChildItem (Join-Path $racine 'Rapport_AchatPC_*.html') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime
+        if ($rapports) {
+            $html1 = Get-Content ($rapports | Select-Object -Last 1).FullName -Raw
+            Verifier 'Licence : 1er rapport sans filigrane (mode découverte)' ($html1 -notmatch 'class="filigrane-band"')
+            $fichierEtat = Join-Path $dossierLicence 'AchatPC\etat_licence.json'
+            if (Test-Path $fichierEtat) {
+                $etatForce = Get-Content $fichierEtat -Raw | ConvertFrom-Json
+                $etatForce.GratuitsUtilises = 5
+                Set-Content -LiteralPath $fichierEtat -Value ($etatForce | ConvertTo-Json) -Encoding UTF8
+                Push-Location $dossierLicence
+                try     { & $script -SansInterface *> $null } finally { Pop-Location }
+                $rapports = Get-ChildItem (Join-Path $racine 'Rapport_AchatPC_*.html') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime
+                $html2 = Get-Content ($rapports | Select-Object -Last 1).FullName -Raw
+                Verifier 'Licence : 5 gratuits épuisés → filigrane actif' ($html2 -match 'class="filigrane-band"')
+            } else {
+                Verifier 'Licence : fichier d''état créé par l''exécution' $false
+            }
+        } else {
+            Verifier 'Licence : rapport généré en mode -SansInterface' $false
+        }
+    } finally {
+        $env:LOCALAPPDATA = $envLocalAppData
+        Get-ChildItem (Join-Path $racine 'Rapport_AchatPC_*.html') -ErrorAction SilentlyContinue | Remove-Item -Force
+        Remove-Item -LiteralPath $dossierLicence -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # 4. Harnais JavaScript (jsdom) si Node disponible

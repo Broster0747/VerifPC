@@ -10,7 +10,7 @@ Suivi centralisé des 7 chantiers : **chaque chantier est une issue GitHub** (le
 |---|---|---|---|
 | 1. Audit et sécurisation technique | P0 | [#1](../../issues/1) | Socle CI/audit en place · DPAPI, TLS, journal, timeouts à faire |
 | 2. Validation Windows réelle | P0 | [#2](../../issues/2) | Non-régression HTML automatisée · tests WPF réels à faire |
-| 3. Monétisation (licences, crédits, marque blanche) | P0 | [#3](../../issues/3) | Non commencé |
+| 3. Monétisation (licences, crédits, marque blanche) | P0 | [#3](../../issues/3) | **Implémenté v3.1.0** · restent : règles fines, tests adversariaux, migrations |
 | 4. Validation commerciale à Abidjan | P1 | [#4](../../issues/4) | Non commencé |
 | 5. Automatisation de la gestion | P1 | [#5](../../issues/5) | Non commencé |
 | 6. Amélioration fonctionnelle | P2 | [#6](../../issues/6) | Non commencé |
@@ -38,3 +38,4 @@ Suivi centralisé des 7 chantiers : **chaque chantier est une issue GitHub** (le
 | 2025-12 | Clés de licences émises manuellement pendant 2 mois | Valider la demande avant d'automatiser |
 | 2025-12 | Dépôt public = moteur du produit ; générateur de licences jamais dans ce dépôt | Le code étant public, toute logique de licence y serait contournable |
 | 2025-12 | Socle de pilotage : CI GitHub Actions + audit statique + harnais jsdom + issues par chantier | Traçabilité et non-régression avant toute évolution commerciale |
+| 2025-12 | v3.1.0 — licences à crédits RSA (jetons `ACHATPC1.`), 5 gratuits/machine, marque blanche (nom + contact + logo), filigrane, bandeau juridique durci ; clés générées par le vendeur hors dépôt (`outils/creer_cles.ps1`, `outils/generer_licence.ps1`) ; compteur fichier + miroir registre ; consommation 1×/diagnostic | Chantier 3 : monétisation hors ligne, sans serveur, résistante à la falsification de jeton ; la clé privée ne quitte jamais le vendeur |

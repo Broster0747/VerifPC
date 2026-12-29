@@ -232,6 +232,21 @@ let valeurBase = NaN;
   check("S11  GPU dédié augmente la valeur", vAvec > vSans, "avec : " + vAvec + " / sans : " + vSans);
 }
 
+// S12 — bandeau juridique toujours présent
+{
+  const dom = chargerRapport(html);
+  const bandeau = dom.window.document.querySelector(".bandeau-legal");
+  check("S12  bandeau de non-garantie présent", !!bandeau && bandeau.textContent.indexOf("informatif") !== -1);
+}
+
+// S13 — marque blanche (démo AutoTest) affichée en tête
+{
+  const dom = chargerRapport(html);
+  const bande = dom.window.document.querySelector(".boutique-band");
+  check("S13  bande boutique (marque blanche) présente", !!bande && bande.textContent.indexOf("Boutique Exemple") !== -1,
+    bande ? bande.textContent.slice(0, 60) : "absente");
+}
+
 // ------------------------------------------------------------------ bilan
 
 console.log("");

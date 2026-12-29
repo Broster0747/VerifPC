@@ -124,7 +124,33 @@ secondaires, et une note de 1 ou 2 sur un point important plafonne l'état gén�
 - Vous pouvez aussi lancer le mode console : ouvrez PowerShell dans le dossier et exécutez
   `powershell -NoProfile -ExecutionPolicy Bypass -File .\AchatPC.ps1 -SansInterface`.
 
-## 7. Fichiers du dossier
+## 7. Licences, crédits et marque blanche (revendeurs)
+
+**Pour l'acheteur particulier : AchatPC est gratuit.** Les 5 premiers rapports par machine sont complets
+(mode découverte). Ensuite, le diagnostic reste gratuit et complet, les rapports portent simplement un
+filigrane « Établi avec AchatPC ».
+
+**Pour les revendeurs, ateliers et acheteurs-revendeurs** : une licence débloque les **rapports en marque
+blanche** — votre nom de boutique, votre contact et votre logo apparaissent en tête de chaque rapport remis
+à vos clients, ce qui justifie votre prix de vente.
+
+Fonctionnement :
+
+1. Après votre paiement (carnet de 10, 25 ou 50 rapports), vous recevez un **jeton de licence** (une longue
+   ligne commençant par `ACHATPC1.`).
+2. Dans AchatPC, cliquez sur **🔑 Licence et boutique**, collez le jeton, cliquez **Activer la licence**.
+3. Renseignez le **nom de votre boutique**, votre contact et éventuellement un logo (petite image) puis
+   **Enregistrer la marque blanche**.
+4. Chaque rapport généré consomme 1 crédit et porte votre marque. Un crédit = un diagnostic complet
+   (plusieurs rapports d'un même diagnostic ne consomment qu'un crédit).
+
+Le jeton est signé (RSA 2048) et vérifié **hors ligne** : aucun serveur, aucun compte, aucun Internet.
+Le compteur est lié à l'empreinte de la machine (les 5 rapports gratuits sont comptés par machine).
+
+Tarifs indicatifs (Afrique de l'Ouest) : carnet 10 = 5 000 FCFA · carnet 25 = 10 000 FCFA · carnet 50 = 17 500 FCFA.
+Contact : votre revendeur AchatPC habituel.
+
+## 8. Fichiers du dossier
 
 | Fichier | Rôle |
 |---|---|

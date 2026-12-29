@@ -4,6 +4,31 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
+## Version 3.1.0 — licences, crédits et marque blanche
+
+1. **Tests unitaires licences** (`tests/test_licences.ps1`, exécutés : 14/14 PASS) : jeton valide activé ;
+   jetons malformé / falsifié après signature / signé par une autre clé **refusés** ; cumul de plusieurs
+   licences (+25 puis +10 crédits) ; consommation des crédits ; crédits épuisés → filigrane (les 5 gratuits
+   de découverte ne sont pas consommables après une licence) ; configuration boutique + logo rechargée ;
+   refus propre quand la clé publique n'est pas configurée.
+2. **Génération de licences de bout en bout** : `creer_cles.ps1` → paire RSA 2048 ;
+   `generer_licence.ps1` → jeton `ACHATPC1.` (454 caractères, nom avec accents) ; vérification du jeton
+   par les fonctions du produit → « VÉRIFIÉ : id=… nom=Boutique Adjamé crédits=25 ».
+3. **Intégration sur exécutions réelles** (`-SansInterface`, dossier de données isolé) : 1er rapport
+   **sans** filigrane (mode découverte) ; compteurs à 5 forcé → rapport suivant **avec** filigrane
+   « Établi avec AchatPC » ; fichier `etat_licence.json` correctement tenu (compteur, date, empreinte).
+4. **Rapport HTML** : bande boutique (nom + contact + logo base64) en mode licence/démonstration ;
+   bandeau juridique durci (« document informatif… ne constitue ni une garantie, ni une expertise
+   certifiée ») toujours présent ; filigrane visible en mode gratuit épuisé. Vérifié par le harnais
+   jsdom (scénarios S12/S13) et par recherche dans l'HTML produit.
+5. **Consommation une fois par diagnostic** : la régénération du rapport dans la même session (ex. après
+   l'avis IA) ne consomme pas de second crédit.
+6. **Compteur à double emplacement** : fichier `%LOCALAPPDATA%\AchatPC\etat_licence.json` + miroir
+   registre `HKCU\Software\AchatPC` (maximum des deux) — résiste à la suppression du fichier sur Windows.
+7. **Empreinte machine** : SHA256 du `MachineGuid` Windows (repli automatique si indisponible).
+8. **Non-régression** : harnais jsdom 24/24 PASS, validation complète 15/15 PASS, `-AutoTest` en mode
+   démonstration (bande boutique d'exemple, **aucun crédit consommé**).
+
 ## Version 3.0.0 — tests ajoutés
 
 1. **Validation de syntaxe** complète (analyseur PowerShell 7.4) et **XAML de la fenêtre principale

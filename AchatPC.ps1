@@ -21,13 +21,14 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil    = '3.0.0'
+$script:VersionOutil    = '3.1.0'
 $script:Journal         = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries   = $true
 $script:DernierRapport  = $null
 $script:FicheTech       = @{}
 $script:SpecsTechniques = @{}
 $script:AvisIA          = $null
+$script:EtatLicence     = $null
 $script:CheminScript  = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
 
 # ------------------------------------------------------------------ statuts --
@@ -125,6 +126,253 @@ function Format-DateFr {
     param($Date)
     if ($null -eq $Date -or -not $Date) { return '(non communiquée)' }
     try { return (Get-Date $Date -Format 'dd/MM/yyyy HH:mm') } catch { return '(date illisible)' }
+}
+
+# ------------------------------------------------- licence, crédits, boutique --
+# Modèle : 5 rapports complets gratuits par machine, puis rapports avec
+# filigrane ; une licence (jeton signé RSA) débloque des crédits de rapports
+# en marque blanche. La clé publique ci-dessous vérifie les jetons ; la clé
+# privée n'est JAMAIS distribuée (génération des jetons côté vendeur via
+# outils/generer_licence.ps1). Tant que la clé publique n'est pas configurée,
+# l'outil reste en mode découverte (aucune licence vérifiable).
+$script:ClePubliqueLicenceXml = ''
+$script:GratuitsInclus        = 5
+$script:RegCheminLicence      = 'HKCU:\Software\AchatPC'
+$script:RapportConsommeSession = $false
+
+function Get-DossierDonnees {
+    $base = $env:LOCALAPPDATA
+    if (-not $base) { $base = Join-Path ([System.IO.Path]::GetTempPath()) 'AchatPC_donnees' }
+    $dossier = Join-Path $base 'AchatPC'
+    try {
+        if (-not (Test-Path -LiteralPath $dossier)) { New-Item -ItemType Directory -Path $dossier -Force | Out-Null }
+    } catch { }
+    return $dossier
+}
+
+function Get-EmpreinteMachine {
+    $source = ''
+    try {
+        $guid = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction Stop
+        $source = [string]$guid.MachineGuid
+    } catch { }
+    if (-not $source) { $source = ('{0}|{1}|AchatPC' -f $env:COMPUTERNAME, $env:USERNAME) }
+    try {
+        $octets = [System.Text.Encoding]::UTF8.GetBytes($source)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try { $hache = $sha.ComputeHash($octets) } finally { $sha.Dispose() }
+        return ((($hache | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 16).ToUpperInvariant())
+    } catch { return 'EMPREINTE-INDISPONIBLE' }
+}
+
+function Get-CheminEtatLicence {
+    return (Join-Path (Get-DossierDonnees) 'etat_licence.json')
+}
+
+function New-EtatLicenceVierge {
+    return @{
+        Empreinte         = ''
+        GratuitsUtilises  = 0
+        CreditsUtilises   = 0
+        CreditsTotal      = 0
+        Licence           = $null
+        Boutique          = $null
+        DernierRapport    = $null
+    }
+}
+
+function ConvertFrom-EtatLicenceJson {
+    param([string]$Json)
+    $etat = New-EtatLicenceVierge
+    if (-not $Json) { return $etat }
+    try {
+        $obj = $Json | ConvertFrom-Json
+        if ($obj.Empreinte)        { $etat.Empreinte        = [string]$obj.Empreinte }
+        if ($null -ne $obj.GratuitsUtilises) { $etat.GratuitsUtilises = [int]$obj.GratuitsUtilises }
+        if ($null -ne $obj.CreditsUtilises)  { $etat.CreditsUtilises  = [int]$obj.CreditsUtilises }
+        if ($null -ne $obj.CreditsTotal)     { $etat.CreditsTotal     = [int]$obj.CreditsTotal }
+        if ($obj.DernierRapport)   { $etat.DernierRapport   = [string]$obj.DernierRapport }
+        if ($obj.Licence) {
+            $etat.Licence = @{
+                Id      = [string]$obj.Licence.Id
+                Nom     = [string]$obj.Licence.Nom
+                Credits = [int]$obj.Licence.Credits
+                Emis    = [string]$obj.Licence.Emis
+            }
+        }
+        if ($obj.Boutique) {
+            $etat.Boutique = @{
+                Nom     = [string]$obj.Boutique.Nom
+                Contact = [string]$obj.Boutique.Contact
+                LogoChemin = [string]$obj.Boutique.LogoChemin
+            }
+        }
+    } catch {
+        Write-Journal -Source 'Licence (lecture état)' -Message 'état illisible — état vierge utilisé'
+    }
+    return $etat
+}
+
+function ConvertTo-EtatLicenceJson {
+    param($Etat)
+    $obj = [ordered]@{
+        Empreinte        = $Etat.Empreinte
+        GratuitsUtilises = [int]$Etat.GratuitsUtilises
+        CreditsUtilises  = [int]$Etat.CreditsUtilises
+        CreditsTotal     = [int]$Etat.CreditsTotal
+        DernierRapport   = $Etat.DernierRapport
+        Licence          = $null
+        Boutique         = $null
+    }
+    if ($Etat.Licence) {
+        $obj.Licence = [ordered]@{ Id = $Etat.Licence.Id; Nom = $Etat.Licence.Nom; Credits = [int]$Etat.Licence.Credits; Emis = $Etat.Licence.Emis }
+    }
+    if ($Etat.Boutique) {
+        $obj.Boutique = [ordered]@{ Nom = $Etat.Boutique.Nom; Contact = $Etat.Boutique.Contact; LogoChemin = $Etat.Boutique.LogoChemin }
+    }
+    return ($obj | ConvertTo-Json -Depth 4)
+}
+
+function Save-EtatLicence {
+    param($Etat)
+    try {
+        Set-Content -LiteralPath (Get-CheminEtatLicence) -Value (ConvertTo-EtatLicenceJson $Etat) -Encoding UTF8 -ErrorAction Stop
+    } catch {
+        Write-Journal -Source 'Licence (écriture état)' -Message $_.Exception.Message
+    }
+    try {
+        if (-not (Test-Path $script:RegCheminLicence -ErrorAction SilentlyContinue)) { New-Item -Path $script:RegCheminLicence -Force -ErrorAction SilentlyContinue | Out-Null }
+        Set-ItemProperty -Path $script:RegCheminLicence -Name 'GratuitsUtilises' -Value ([int]$Etat.GratuitsUtilises) -Type DWord -ErrorAction Stop
+        Set-ItemProperty -Path $script:RegCheminLicence -Name 'CreditsUtilises'  -Value ([int]$Etat.CreditsUtilises)  -Type DWord -ErrorAction Stop
+        Set-ItemProperty -Path $script:RegCheminLicence -Name 'CreditsTotal'     -Value ([int]$Etat.CreditsTotal)     -Type DWord -ErrorAction Stop
+    } catch { }
+}
+
+function Get-EtatLicence {
+    $etat = New-EtatLicenceVierge
+    try {
+        if (Test-Path -LiteralPath (Get-CheminEtatLicence)) {
+            $etat = ConvertFrom-EtatLicenceJson (Get-Content -LiteralPath (Get-CheminEtatLicence) -Raw)
+        }
+    } catch { }
+    $regGratuits = Get-RegValeur -Chemin $script:RegCheminLicence -Nom 'GratuitsUtilises'
+    $regCredits  = Get-RegValeur -Chemin $script:RegCheminLicence -Nom 'CreditsUtilises'
+    $regTotal    = Get-RegValeur -Chemin $script:RegCheminLicence -Nom 'CreditsTotal'
+    if ($null -ne $regGratuits -and [int]$regGratuits -gt $etat.GratuitsUtilises) { $etat.GratuitsUtilises = [int]$regGratuits }
+    if ($null -ne $regCredits  -and [int]$regCredits  -gt $etat.CreditsUtilises)  { $etat.CreditsUtilises  = [int]$regCredits }
+    if ($null -ne $regTotal    -and [int]$regTotal    -gt $etat.CreditsTotal)     { $etat.CreditsTotal     = [int]$regTotal }
+    $empreinte = Get-EmpreinteMachine
+    if ($etat.Empreinte -and $etat.Empreinte -ne $empreinte) {
+        Write-Journal -Source 'Licence' -Message "état d'une autre machine ($($etat.Empreinte)) — compteurs liés à cette machine conservés au maximum"
+        $etat.Empreinte = $empreinte
+    } elseif (-not $etat.Empreinte) {
+        $etat.Empreinte = $empreinte
+    }
+    return $etat
+}
+
+function Test-JetonLicence {
+    param([string]$Jeton)
+    if ([string]::IsNullOrWhiteSpace($Jeton)) { return $null }
+    if (-not $script:ClePubliqueLicenceXml -or $script:ClePubliqueLicenceXml -notmatch '<RSAKeyValue>') {
+        return @{ Erreur = 'Vérification indisponible : la clé publique de licence n''est pas encore configurée dans AchatPC.ps1.' }
+    }
+    $parties = $Jeton.Trim().Split('.')
+    if ($parties.Count -ne 3 -or $parties[0] -ne 'ACHATPC1') { return @{ Erreur = 'Format de jeton non reconnu.' } }
+    try {
+        $donnees = [Convert]::FromBase64String($parties[1])
+        $signature = [Convert]::FromBase64String($parties[2])
+        $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+        try {
+            $rsa.FromXmlString($script:ClePubliqueLicenceXml)
+            $valide = $rsa.VerifyData($donnees, [System.Security.Cryptography.SHA256]::Create(), $signature)
+        } finally { $rsa.Dispose() }
+        if (-not $valide) { return @{ Erreur = 'Signature invalide : ce jeton n''a pas été émis par AchatPC.' } }
+        $payload = [System.Text.Encoding]::UTF8.GetString($donnees) | ConvertFrom-Json
+        return @{
+            Id      = [string]$payload.id
+            Nom     = [string]$payload.nom
+            Credits = [int]$payload.credits
+            Emis    = [string]$payload.emis
+        }
+    } catch {
+        return @{ Erreur = 'Jeton illisible ou corrompu : ' + $_.Exception.Message }
+    }
+}
+
+function Invoke-ActivationLicence {
+    param([string]$Jeton)
+    $verdict = Test-JetonLicence -Jeton $Jeton
+    if (-not $verdict) { return @{ Ok = $false; Message = 'Aucun jeton fourni.' } }
+    if ($verdict.Erreur) { return @{ Ok = $false; Message = $verdict.Erreur } }
+    $etat = Get-EtatLicence
+    $etat.CreditsTotal = [int]$etat.CreditsTotal + [int]$verdict.Credits
+    $etat.Licence = @{
+        Id      = $verdict.Id
+        Nom     = $verdict.Nom
+        Credits = [int]$verdict.Credits
+        Emis    = $verdict.Emis
+    }
+    if (-not $etat.Empreinte) { $etat.Empreinte = Get-EmpreinteMachine }
+    Save-EtatLicence -Etat $etat
+    $script:EtatLicence = $etat
+    Write-Journal -Source 'Licence' -Message ('jeton activé : {0} — {1} crédit(s) — {2}' -f $verdict.Id, $verdict.Credits, $verdict.Nom)
+    return @{ Ok = $true; Message = ('Licence activée : +{0} crédit(s) de rapports en marque blanche.' -f $verdict.Credits) }
+}
+
+function Get-QuotaRapport {
+    $etat = $script:EtatLicence
+    if (-not $etat) { $etat = Get-EtatLicence; $script:EtatLicence = $etat }
+    $cleOk = ($script:ClePubliqueLicenceXml -and $script:ClePubliqueLicenceXml -match '<RSAKeyValue>')
+    $restants = 0
+    $premium = $false
+    if ($cleOk -and $etat.Licence) {
+        $restants = [int]$etat.CreditsTotal - [int]$etat.CreditsUtilises
+        if ($restants -gt 0) { $premium = $true }
+    }
+    $filigrane = $true
+    if ($premium) { $filigrane = $false }
+    elseif ($etat.Licence) { $filigrane = $true }
+    elseif ([int]$etat.GratuitsUtilises -lt [int]$script:GratuitsInclus) { $filigrane = $false }
+    return @{
+        Premium          = $premium
+        Filigrane        = $filigrane
+        CreditsRestants  = [Math]::Max(0, $restants)
+        GratuitsRestants = [Math]::Max(0, [int]$script:GratuitsInclus - [int]$etat.GratuitsUtilises)
+        Boutique         = $etat.Boutique
+        Licence          = $etat.Licence
+    }
+}
+
+function Invoke-ConsommationRapport {
+    param([hashtable]$Quota)
+    if (-not $Quota) { $Quota = Get-QuotaRapport }
+    if ($script:RapportConsommeSession) { return }
+    $etat = $script:EtatLicence
+    if (-not $etat) { $etat = Get-EtatLicence; $script:EtatLicence = $etat }
+    if ($Quota.Premium) {
+        $etat.CreditsUtilises = [int]$etat.CreditsUtilises + 1
+        Write-Journal -Source 'Crédits' -Message ('rapport consommé — crédits restants : {0}' -f ([int]$etat.CreditsTotal - [int]$etat.CreditsUtilises))
+    } elseif (-not $etat.Licence -and [int]$etat.GratuitsUtilises -lt [int]$script:GratuitsInclus) {
+        $etat.GratuitsUtilises = [int]$etat.GratuitsUtilises + 1
+        Write-Journal -Source 'Crédits' -Message ('rapport gratuit consommé — restants : {0}' -f ([int]$script:GratuitsInclus - [int]$etat.GratuitsUtilises))
+    } else {
+        return
+    }
+    $etat.DernierRapport = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    Save-EtatLicence -Etat $etat
+    $script:RapportConsommeSession = $true
+}
+
+function Get-LogoBoutiqueBase64 {
+    param($Boutique)
+    if (-not $Boutique -or -not $Boutique.LogoChemin) { return $null }
+    try {
+        if (-not (Test-Path -LiteralPath $Boutique.LogoChemin)) { return $null }
+        $octets = [System.IO.File]::ReadAllBytes($Boutique.LogoChemin)
+        if ($octets.Length -gt 200KB) { return $null }
+        return [Convert]::ToBase64String($octets)
+    } catch { return $null }
 }
 
 function Get-TypeMachine {
@@ -1233,7 +1481,8 @@ function Get-EtatGeneral {
 }
 
 function ConvertTo-RapportHtml {
-    param($Resultats, [string]$ResumeMachine)
+    param($Resultats, [string]$ResumeMachine, [hashtable]$Quota)
+    if (-not $Quota) { $Quota = Get-QuotaRapport }
     $r = Get-ResumeGlobal -Resultats $Resultats
     $etat = Get-EtatGeneral -Resultats $Resultats
     $couleurs = @{ Reussi = '#22A06B'; Surveiller = '#D9A514'; Echec = '#DC2626'; Indisponible = '#64748B'; DroitsRequis = '#8b5cf6' }
@@ -1314,6 +1563,11 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('.avertissement{margin-top:8px;font-size:11.5px;color:#92400E;background:#FEF3C7;border-radius:8px;padding:8px 12px}')
     [void]$sb.AppendLine('.avis-ia{background:#F5F3FF;border-left-color:#7C3AED !important}.avis-ia pre{white-space:pre-wrap;font-family:inherit;background:transparent;border:none;padding:0;font-size:13.5px;color:#2E1065}')
     [void]$sb.AppendLine('.pied{margin-top:30px;font-size:12px;color:#64748b;border-top:1px solid #cbd5e1;padding-top:14px}')
+    [void]$sb.AppendLine('.boutique-band{margin-top:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.4);border-radius:12px;padding:10px 16px;display:flex;align-items:center;gap:12px}')
+    [void]$sb.AppendLine('.boutique-band img{height:44px;max-width:180px;border-radius:8px;background:#fff;padding:3px}')
+    [void]$sb.AppendLine('.boutique-band .b-nom{font-size:16px;font-weight:800}.boutique-band .b-contact{font-size:12.5px;opacity:.92}')
+    [void]$sb.AppendLine('.filigrane-band{margin-top:14px;background:rgba(255,255,255,.10);border:1px dashed rgba(255,255,255,.55);border-radius:12px;padding:9px 16px;font-size:12.5px;opacity:.95}')
+    [void]$sb.AppendLine('.bandeau-legal{border:1px solid #E2E8F0;border-left:5px solid #64748B;background:#F8FAFC;border-radius:10px;padding:10px 14px;margin:12px 0 0;font-size:11.5px;color:#475569}')
     [void]$sb.AppendLine('@media print{.barre-outils,.dossier-form,.legende,.rep-suppr{display:none}body{background:#fff}.carte,.carte-principale,table.liste{box-shadow:none;border:1px solid #E2E8F0}.carte{break-inside:avoid}tr.sweep td{animation:none;background-image:none}}')
     [void]$sb.AppendLine('@media print{body.print-synthese .carte,body.print-synthese .barre-outils{display:none}}')
     [void]$sb.AppendLine('</style></head><body>')
@@ -1323,6 +1577,17 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('<h1>Rapport de contrôle avant achat</h1>')
     [void]$sb.AppendLine('<div class="meta">&#128197; Contrôle du ' + (Get-Date -Format 'dd/MM/yyyy à HH:mm') + ' &nbsp;·&nbsp; &#128187; ' + (ConvertTo-HtmlTexte $ResumeMachine) + '</div>')
     [void]$sb.AppendLine('<div class="etat-rapide">&#9679; État général : ' + $etat.Libelle + ' — score indicatif ' + $etat.Score + '/100</div>')
+    $logoB64 = Get-LogoBoutiqueBase64 -Boutique $Quota.Boutique
+    if (-not $Quota.Filigrane -and $Quota.Boutique -and $Quota.Boutique.Nom) {
+        $bandBoutique = '<div class="boutique-band">'
+        if ($logoB64) { $bandBoutique += '<img alt="logo" src="data:image/png;base64,' + $logoB64 + '"/>' }
+        $bandBoutique += '<div><div class="b-nom">Rapport établi par ' + (ConvertTo-HtmlTexte $Quota.Boutique.Nom) + '</div>'
+        if ($Quota.Boutique.Contact) { $bandBoutique += '<div class="b-contact">' + (ConvertTo-HtmlTexte $Quota.Boutique.Contact) + '</div>' }
+        $bandBoutique += '</div></div>'
+        [void]$sb.AppendLine($bandBoutique)
+    } elseif ($Quota.Filigrane) {
+        [void]$sb.AppendLine('<div class="filigrane-band">&#128737;&#65039; Établi avec <b>AchatPC</b> — outil gratuit de vérification d''un PC avant achat. Rapport complet et personnalisable disponible auprès de votre revendeur (version marque blanche).</div>')
+    }
     [void]$sb.AppendLine('</div></header>')
     [void]$sb.AppendLine('<main>')
 
@@ -1469,8 +1734,9 @@ function ConvertTo-RapportHtml {
     }
 
     [void]$sb.AppendLine('<div class="pied">')
-    [void]$sb.AppendLine("<p><b>Note :</b> ce rapport est indicatif. Il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée, plus les points que vous avez évalués à la main. Il ne certifie pas l'état de la machine et ne garantit pas l'absence de défaut. Les statuts « Indisponible » signifient que Windows n'a pas fourni l'information : ce n'est pas une panne.</p>")
+    [void]$sb.AppendLine('<div class="bandeau-legal"><b>Avertissement — document informatif.</b> Ce rapport est établi à titre purement indicatif : il reflète uniquement ce que Windows et les pilotes de cette machine ont permis de lire à la date indiquée, plus les points évalués manuellement par l''auteur du rapport. Il ne constitue ni une garantie, ni une expertise certifiée au sens légal, ni un engagement sur l''état réel ou futur de la machine. L''acheteur reste seul responsable de sa décision et est invité à vérifier lui-même les points signalés. Les statuts « Indisponible » signifient que Windows n''a pas fourni l''information : ce n''est pas une panne.</div>')
     if ($script:MasquerSeries) { [void]$sb.AppendLine('<p>Numéros de série masqués à la demande.</p>') }
+    if ($Quota.Filigrane) { [void]$sb.AppendLine('<p style="font-weight:700">Rapport gratuit établi avec AchatPC v' + $script:VersionOutil + ' — version complète sans filigrane et en marque blanche : licence AchatPC.</p>') }
     [void]$sb.AppendLine("<p>Généré localement par AchatPC v$($script:VersionOutil) — fichier autonome (fonctionne hors ligne ; l'avis IA est facultatif et se déclenche uniquement sur clic).</p>")
     [void]$sb.AppendLine('</div>')
     [void]$sb.AppendLine('</main>')
@@ -1664,7 +1930,8 @@ function ConvertTo-RapportHtml {
 
 function Publish-RapportAutomatique {
     param($Resultats, [string]$ResumeMachine)
-    $html = ConvertTo-RapportHtml -Resultats $Resultats -ResumeMachine $ResumeMachine
+    $quota = Get-QuotaRapport
+    $html = ConvertTo-RapportHtml -Resultats $Resultats -ResumeMachine $ResumeMachine -Quota $quota
     $horodatage = Get-Date -Format 'yyyy-MM-dd_HHmm'
     $candidats = @()
     try { $dirScript = Split-Path -Parent $script:CheminScript; if ($dirScript) { $candidats += $dirScript } } catch { }
@@ -1674,6 +1941,7 @@ function Publish-RapportAutomatique {
             $chemin = Join-Path $dossier ("Rapport_AchatPC_{0}.html" -f $horodatage)
             Set-Content -LiteralPath $chemin -Value $html -Encoding UTF8 -ErrorAction Stop
             $script:DernierRapport = $chemin
+            Invoke-ConsommationRapport -Quota $quota
             try {
                 Start-Process -FilePath $chemin | Out-Null
             } catch {
@@ -1854,6 +2122,205 @@ function Show-TestClavier {
         Write-Journal -Source 'Interface (test clavier)' -Message $_.Exception.Message
         try { [System.Windows.MessageBox]::Show("Impossible d'ouvrir le test du clavier :`n$($_.Exception.Message)", 'AchatPC — test clavier', 'OK', 'Warning') | Out-Null } catch { }
     }
+}
+
+function Show-GestionLicence {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    $etat = Get-EtatLicence
+    $script:EtatLicence = $etat
+
+    $fen = New-Object System.Windows.Window
+    $fen.Title = 'AchatPC — Licence et marque blanche'
+    $fen.Width = 640
+    $fen.SizeToContent = 'Height'
+    $fen.WindowStartupLocation = 'CenterScreen'
+    $fen.ResizeMode = 'NoResize'
+
+    $panneau = New-Object System.Windows.Controls.StackPanel
+    $panneau.Margin = '16'
+
+    function NouvelleEtiquette($Texte, $Taille, $Gras, $Couleur) {
+        $e = New-Object System.Windows.Controls.TextBlock
+        $e.Text = $Texte
+        $e.FontSize = $Taille
+        if ($Gras) { $e.FontWeight = 'Bold' }
+        if ($Couleur) { $e.Foreground = New-Object System.Windows.Media.SolidColorBrush (([System.Windows.Media.ColorConverter]::ConvertFromString($Couleur))) }
+        $e.Margin = '0,10,0,4'
+        $e.TextWrapping = 'Wrap'
+        return $e
+    }
+
+    $statut = New-Object System.Windows.Controls.TextBlock
+    $statut.TextWrapping = 'Wrap'
+    $statut.Margin = '0,4,0,8'
+
+    function RafraichirStatut {
+        $q = Get-QuotaRapport
+        $lignes = New-Object System.Collections.Generic.List[string]
+        if ($q.Premium) {
+            $lignes.Add(('Mode : LICENCE ACTIVE — {0} crédit(s) de rapport(s) restant(s).' -f $q.CreditsRestants))
+            if ($q.Licence) { $lignes.Add(('Licence {0} — {1} — émise le {2}.' -f $q.Licence.Id, $q.Licence.Nom, $q.Licence.Emis)) }
+        } elseif ($q.GratuitsRestants -gt 0) {
+            $lignes.Add(('Mode : DÉCOUVERTE — {0} rapport(s) gratuit(s) complet(s) restant(s) sur {1} (par machine).' -f $q.GratuitsRestants, $script:GratuitsInclus))
+            $lignes.Add('Ensuite : rapports avec filigrane, ou licence (carnet de crédits) pour la marque blanche.')
+        } else {
+            $lignes.Add('Mode : RAPPORTS GRATUITS AVEC FILIGRANE — diagnostic toujours complet.')
+            $lignes.Add('Pour des rapports en marque blanche (votre nom, votre logo) : activez une licence.')
+        }
+        if ($q.Boutique -and $q.Boutique.Nom) { $lignes.Add(('Marque blanche configurée pour : {0}' -f $q.Boutique.Nom)) }
+        $statut.Text = ($lignes -join "`n")
+    }
+    RafraichirStatut
+    $panneau.AddChild($statut)
+
+    $panneau.AddChild((NouvelleEtiquette 'Activer une licence (coller le jeton reçu après paiement)' 13 $true $null))
+    $champJeton = New-Object System.Windows.Controls.TextBox
+    $champJeton.Height = 60
+    $champJeton.TextWrapping = 'Wrap'
+    $champJeton.VerticalScrollBarVisibility = 'Auto'
+    $champJeton.VerticalContentAlignment = 'Top'
+    $panneau.AddChild($champJeton)
+    $ligneActiver = New-Object System.Windows.Controls.StackPanel
+    $ligneActiver.Orientation = 'Horizontal'
+    $ligneActiver.Margin = '0,6,0,0'
+    $btnActiver = New-Object System.Windows.Controls.Button
+    $btnActiver.Content = 'Activer la licence'
+    $btnActiver.Width = 150
+    $btnActiver.Height = 28
+    $retour = New-Object System.Windows.Controls.TextBlock
+    $retour.Margin = '10,0,0,0'
+    $retour.VerticalAlignment = 'Center'
+    $retour.TextWrapping = 'Wrap'
+    $retour.MaxWidth = 420
+    $btnActiver.Add_Click({
+        $retour.Text = ''
+        $resultat = Invoke-ActivationLicence -Jeton $champJeton.Text
+        $retour.Text = $resultat.Message
+        if ($resultat.Ok) {
+            $script:EtatLicence = Get-EtatLicence
+            $champJeton.Text = ''
+            RafraichirStatut
+        }
+    })
+    $ligneActiver.AddChild($btnActiver)
+    $ligneActiver.AddChild($retour)
+    $panneau.AddChild($ligneActiver)
+
+    $panneau.AddChild((NouvelleEtiquette 'Marque blanche — apparaît en tête de chaque rapport (licences et période de découverte)' 13 $true $null))
+    $grille = New-Object System.Windows.Controls.Grid
+    for ($i = 0; $i -lt 2; $i++) {
+        $col = New-Object System.Windows.Controls.ColumnDefinition
+        $col.Width = 'Auto'
+        $grille.ColumnDefinitions.Add($col) | Out-Null
+        $col2 = New-Object System.Windows.Controls.ColumnDefinition
+        $col2.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+        $grille.ColumnDefinitions.Add($col2) | Out-Null
+    }
+    function NouvelleLigneGrille($Ligne, $Libelle, $EspaceReserve) {
+        $lab = New-Object System.Windows.Controls.Label
+        $lab.Content = $Libelle
+        [System.Windows.Controls.Grid]::SetRow($lab, $Ligne)
+        [System.Windows.Controls.Grid]::SetColumn($lab, 0)
+        $grille.Children.Add($lab) | Out-Null
+        $champ = New-Object System.Windows.Controls.TextBox
+        $champ.Margin = '0,4,0,4'
+        [System.Windows.Controls.Grid]::SetRow($champ, $Ligne)
+        [System.Windows.Controls.Grid]::SetColumn($champ, 1)
+        $grille.Children.Add($champ) | Out-Null
+        return $champ
+    }
+    $champNom = NouvelleLigneGrille 0 'Nom de la boutique :' $false
+    $champContact = NouvelleLigneGrille 1 'Contact (tél., ville…) :' $false
+    if ($etat.Boutique) {
+        $champNom.Text = $etat.Boutique.Nom
+        $champContact.Text = $etat.Boutique.Contact
+    }
+    $ligneLogo = New-Object System.Windows.Controls.StackPanel
+    $ligneLogo.Orientation = 'Horizontal'
+    $ligneLogo.Margin = '0,6,0,0'
+    $btnLogo = New-Object System.Windows.Controls.Button
+    $btnLogo.Content = 'Choisir un logo (image)…'
+    $btnLogo.Width = 190
+    $btnLogo.Height = 28
+    $lblLogo = New-Object System.Windows.Controls.TextBlock
+    $lblLogo.Margin = '10,0,0,0'
+    $lblLogo.VerticalAlignment = 'Center'
+    $lblLogo.MaxWidth = 380
+    $lblLogo.TextWrapping = 'Wrap'
+    $script:LogoChoisiChemin = if ($etat.Boutique) { $etat.Boutique.LogoChemin } else { '' }
+    if ($script:LogoChoisiChemin) { $lblLogo.Text = $script:LogoChoisiChemin }
+    $btnLogo.Add_Click({
+        $dlg = New-Object System.Windows.Forms.OpenFileDialog
+        $dlg.Filter = 'Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp'
+        $dlg.Title = 'Logo de la boutique (petite image, < 200 Ko)'
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            $script:LogoChoisiChemin = $dlg.FileName
+            $lblLogo.Text = $dlg.FileName
+        }
+    })
+    $ligneLogo.AddChild($btnLogo)
+    $ligneLogo.AddChild($lblLogo)
+    $panneau.AddChild($grille)
+    $panneau.AddChild($ligneLogo)
+
+    $btnEnregistrerBoutique = New-Object System.Windows.Controls.Button
+    $btnEnregistrerBoutique.Content = '💾 Enregistrer la marque blanche'
+    $btnEnregistrerBoutique.Width = 260
+    $btnEnregistrerBoutique.Height = 30
+    $btnEnregistrerBoutique.Margin = '0,10,0,0'
+    $btnEnregistrerBoutique.Add_Click({
+        $etatCourant = Get-EtatLicence
+        if ($champNom.Text.Trim()) {
+            $etatCourant.Boutique = @{
+                Nom        = $champNom.Text.Trim()
+                Contact    = $champContact.Text.Trim()
+                LogoChemin = [string]$script:LogoChoisiChemin
+            }
+        } else {
+            $etatCourant.Boutique = $null
+        }
+        Save-EtatLicence -Etat $etatCourant
+        $script:EtatLicence = $etatCourant
+        RafraichirStatut
+        [System.Windows.MessageBox]::Show('Marque blanche enregistrée. Le prochain rapport l''utilisera.', 'AchatPC', 'OK', 'Information') | Out-Null
+    })
+    $panneau.AddChild($btnEnregistrerBoutique)
+
+    $ligneOutils = New-Object System.Windows.Controls.StackPanel
+    $ligneOutils.Orientation = 'Horizontal'
+    $ligneOutils.Margin = '0,14,0,0'
+    $btnEmpreinte = New-Object System.Windows.Controls.Button
+    $btnEmpreinte.Content = 'Copier l''empreinte de cette machine'
+    $btnEmpreinte.Width = 250
+    $btnEmpreinte.Height = 28
+    $btnEmpreinte.Add_Click({
+        try { Set-Clipboard -Value (Get-EmpreinteMachine); $lblLogo.Text = 'Empreinte copiée : ' + (Get-EmpreinteMachine) } catch { }
+    })
+    $btnDossier = New-Object System.Windows.Controls.Button
+    $btnDossier.Content = 'Ouvrir le dossier des données'
+    $btnDossier.Width = 200
+    $btnDossier.Height = 28
+    $btnDossier.Margin = '10,0,0,0'
+    $btnDossier.Add_Click({
+        try { Start-Process -FilePath (Get-DossierDonnees) } catch { }
+    })
+    $ligneOutils.AddChild($btnEmpreinte)
+    $ligneOutils.AddChild($btnDossier)
+    $panneau.AddChild($ligneOutils)
+
+    $note = NouvelleEtiquette ('Note : l''empreinte de cette machine est ' + (Get-EmpreinteMachine) + '. Elle lie les compteurs de rapports (5 gratuits par machine).') 11 $false '#64748B'
+    $panneau.AddChild($note)
+
+    $btnFermer = New-Object System.Windows.Controls.Button
+    $btnFermer.Content = 'Fermer'
+    $btnFermer.Width = 110
+    $btnFermer.Height = 28
+    $btnFermer.Margin = '0,12,0,0'
+    $btnFermer.Add_Click({ $fen.Close() })
+    $panneau.AddChild($btnFermer)
+
+    $fen.Content = $panneau
+    $null = $fen.ShowDialog()
 }
 
 function Get-PromptAvisIA {
@@ -2225,7 +2692,15 @@ function Invoke-AutoTest {
         'batterieSante' = 68
     }
     $txt = ConvertTo-RapportTexte -Resultats $res -ResumeMachine $machineTxt
-    $html = ConvertTo-RapportHtml -Resultats $res -ResumeMachine $machineTxt
+    $quotaDemo = @{
+        Premium          = $true
+        Filigrane        = $false
+        CreditsRestants  = 25
+        GratuitsRestants = 0
+        Boutique         = @{ Nom = 'Boutique Exemple (démo marque blanche)'; Contact = 'Abidjan · 01 02 03 04 05'; LogoChemin = '' }
+        Licence          = $null
+    }
+    $html = ConvertTo-RapportHtml -Resultats $res -ResumeMachine $machineTxt -Quota $quotaDemo
     $dossier = if ($RapportChemin) { Split-Path -Parent $RapportChemin } else { (Get-Location).Path }
     if (-not $dossier) { $dossier = (Get-Location).Path }
     $cheminTxt = Join-Path $dossier 'AchatPC_rapport_exemple.txt'
@@ -2426,6 +2901,7 @@ function Start-Interface {
       <Button x:Name="BoutonChecklist" Content="🖐 Inspection physique" Width="160" Margin="0,0,8,4"/>
       <Button x:Name="BoutonClavier" Content="⌨ Tester le clavier" Width="160" Margin="0,0,8,4"/>
       <Button x:Name="BoutonIA" Content="🤖 Avis IA (en ligne)" Width="160" Margin="0,0,8,4"/>
+      <Button x:Name="BoutonLicence" Content="🔑 Licence et boutique" Width="185" Margin="0,0,8,4"/>
       <Button x:Name="BoutonJournal" Content="🧪 Journal de diagnostic" Width="170" Margin="0,0,8,4"/>
       <Button x:Name="BoutonAdmin" Content="⚙ Relancer en administrateur" Width="195" Margin="0,0,8,4"/>
     </WrapPanel>
@@ -2460,6 +2936,7 @@ function Start-Interface {
     $script:BoutonChecklist  = $script:Fenetre.FindName('BoutonChecklist')
     $script:BoutonClavier    = $script:Fenetre.FindName('BoutonClavier')
     $script:BoutonIA         = $script:Fenetre.FindName('BoutonIA')
+    $script:BoutonLicence    = $script:Fenetre.FindName('BoutonLicence')
     $script:BoutonJournal    = $script:Fenetre.FindName('BoutonJournal')
     $script:BoutonAdmin      = $script:Fenetre.FindName('BoutonAdmin')
 
@@ -2500,6 +2977,7 @@ function Start-Interface {
     $script:BoutonBatterie.Add_Click({ Save-RapportBatterieDetaille })
     $script:BoutonClavier.Add_Click({ Show-TestClavier })
     $script:BoutonIA.Add_Click({ Invoke-AvisIA })
+    $script:BoutonLicence.Add_Click({ Show-GestionLicence })
     $script:BoutonOuvrirRapport.Add_Click({
         try {
             if ($script:DernierRapport -and (Test-Path -LiteralPath $script:DernierRapport)) {
@@ -2565,6 +3043,14 @@ function Start-Interface {
 # ------------------------------------------------------------------- exécution
 try {
     $host.UI.RawUI.WindowTitle = "AchatPC — Contrôle d'un PC avant achat"
+    $script:EtatLicence = Get-EtatLicence
+    try {
+        $cheminClePublique = Join-Path (Split-Path -Parent $script:CheminScript) 'cle_publique_achatpc.xml'
+        if (Test-Path -LiteralPath $cheminClePublique) {
+            $clePublique = (Get-Content -LiteralPath $cheminClePublique -Raw).Trim()
+            if ($clePublique -match '<RSAKeyValue>') { $script:ClePubliqueLicenceXml = $clePublique }
+        }
+    } catch { }
 
     if ($AutoTest) {
         Invoke-AutoTest

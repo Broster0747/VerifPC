@@ -14,6 +14,16 @@ DEMARRAGE RAPIDE
 6. Enregistrer un rapport (TXT ou HTML) avec les boutons du bas
    si besoin.
 
+NOUVEAUTES v3.1 - LICENCES, CREDITS ET MARQUE BLANCHE
+- Bouton "Licence et boutique" : activez une licence (jeton recu
+  apres paiement) et configurez votre MARQUE BLANCHE (nom de
+  boutique, contact, logo) : chaque rapport portera votre nom.
+- Mode decouverte : 5 rapports complets gratuits par machine.
+- Ensuite, sans licence : le diagnostic reste GRATUIT et complet,
+  les rapports portent un filigrane "Etabli avec AchatPC".
+- Licences a credits (carnets de 10, 25 ou 50 rapports), jeton
+  signe (RSA) verifie hors ligne, compteur par machine.
+
 NOUVEAUTES v3
 - Test du clavier a l'ecran : chaque touce physique pressee
   devient verte (bouton "Tester le clavier").
