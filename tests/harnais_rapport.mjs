@@ -155,7 +155,7 @@ if (process.argv[2]) {
   void n;
 }
 
-// S7 — estimation : valeur et fourchette
+// S7 — estimation : valeur et fourchette (profil particulier par défaut)
 let valeurBase = NaN;
 {
   const dom = chargerRapport(html);
@@ -165,25 +165,27 @@ let valeurBase = NaN;
   check("S7  valeur indicative numérique et positive", Number.isFinite(valInd) && valInd > 50, "valeur : " + valInd);
   const conseilTxt = doc.getElementById("valConseil").textContent;
   const conseil = premierNombre(conseilTxt);
-  check("S7b  prix conseillé ≈ 0,9 × valeur", Number.isFinite(conseil) && Math.abs(conseil - 0.9 * valInd) <= 1,
+  check("S7b  offre max = valeur de référence (particulier, sans réparation)", Number.isFinite(conseil) && Math.abs(conseil - valInd) <= 1,
     "conseil : " + conseil + " / valeur : " + valInd);
+  const fourchette = doc.getElementById("valInd").textContent;
+  check("S7c  fourchette indicative affichée", /fourchette/.test(fourchette) && /à calibrer|référence/.test(fourchette), fourchette);
 }
 
-// S8 — verdicts prix (relatifs au conseil calculé)
+// S8 — verdicts prix (modèle V2 : TCO, offre max, écart de négociation)
 {
   const dom = chargerRapport(html);
   const doc = dom.window.document;
-  const conseil = premierNombre(doc.getElementById("valConseil").textContent);
-  const net = conseil / 0.9;
+  const valInd = premierNombre(doc.getElementById("valInd").textContent);
   function verdict(prix) {
     const champ = doc.getElementById("f-prix");
     champ.value = String(prix);
     champ.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     return doc.getElementById("valVerdict").textContent;
   }
-  check("S8a  prix ≤ conseillé → BON PRIX", verdict(conseil).indexOf("BON PRIX") !== -1);
-  check("S8b  prix entre conseil et net → À NÉGOCIER", verdict(Math.round((conseil + net) / 2)).indexOf("À NÉGOCIER") !== -1);
-  check("S8c  prix ≫ net → TROP CHER", verdict(Math.round(conseil * 2)).indexOf("TROP CHER") !== -1);
+  check("S8a  prix 15 % sous la référence → BON PRIX", verdict(Math.round(valInd * 0.85)).indexOf("BON PRIX") !== -1,
+    verdict(Math.round(valInd * 0.85)));
+  check("S8b  prix = référence → À NÉGOCIER", verdict(valInd).indexOf("À NÉGOCIER") !== -1, verdict(valInd));
+  check("S8c  prix ≫ référence → TROP CHER", verdict(Math.round(valInd * 1.5)).indexOf("TROP CHER") !== -1, verdict(Math.round(valInd * 1.5)));
 }
 
 // S9 — classes CPU (via substitution SPECS, comparaisons relatives)
@@ -300,6 +302,91 @@ let valeurBase = NaN;
   const srcOk = ["IntlBackslash", "BracketLeft", "ArrowUp", "e.code", "preventDefault", "getUserMedia", "createStereoPanner"]
     .every((s) => html.indexOf(s) !== -1);
   check("S16g  codes physiques AZERTY + media présents dans la source", srcOk);
+}
+
+// S17 — bilan retravaillé : badge, plafonnement explicite, colonnes, sticky
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  const badge = doc.getElementById("badgeBilan");
+  check("S17a  badge bilan PROVISOIRE (0/13) au chargement", !!badge && badge.textContent === "PROVISOIRE (0/13)",
+    badge ? badge.textContent : "absent");
+  const plaf = doc.getElementById("plafondNote");
+  check("S17b  note de plafonnement cachée tant que rien n'est grave", !!plaf && plaf.style.display === "none");
+}
+
+{
+  const dom = chargerRapport(html);
+  setBareme(dom, 0, 1);
+  const doc = dom.window.document;
+  const plaf = doc.getElementById("plafondNote");
+  check("S17c  écran à 1 → note de plafonnement explicite", !!plaf && plaf.style.display === "block" && /Score brut/.test(plaf.textContent),
+    plaf ? plaf.textContent : "absente");
+  const bloq = doc.getElementById("bloquants");
+  const pos = doc.getElementById("positifs");
+  check("S17d  colonne « ce qui bloque » nomme les défauts", !!bloq && bloq.querySelectorAll("li").length > 0
+    && /(écran|échec|inspection|surveiller)/i.test(bloq.textContent), bloq ? bloq.textContent.slice(0, 80) : "absente");
+  check("S17e  colonne « ce qui est bon » peuplée", !!pos && pos.querySelectorAll("li").length > 0);
+  const stE = doc.getElementById("sticky-bilan-etat");
+  check("S17f  bandeau sticky mis à jour (1/13)", !!stE && /\(1\/13\)/.test(stE.textContent), stE ? stE.textContent : "absent");
+}
+
+{
+  const dom = chargerRapport(html);
+  setTousLesBaremes(dom, 5);
+  const doc = dom.window.document;
+  const badge = doc.getElementById("badgeBilan");
+  check("S17g  inspection complète → badge FINAL", !!badge && badge.textContent === "FINAL", badge ? badge.textContent : "absent");
+  const stE = doc.getElementById("sticky-bilan-etat");
+  check("S17h  sticky → Bilan final (13/13)", !!stE && /Bilan final \(13\/13\)/.test(stE.textContent), stE ? stE.textContent : "absent");
+}
+
+// S18 — module financier V2 : payeur, TCO, profils, devise, import des défauts
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  const valInd = premierNombre(doc.getElementById("valInd").textContent);
+  const ajouterRep = (desc, montant, payeur) => {
+    doc.getElementById("f-ajoutrep").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    const lignes = doc.querySelectorAll("#repListe .rep-ligne");
+    const der = lignes[lignes.length - 1];
+    const d = der.querySelector(".rep-desc");
+    d.value = desc;
+    d.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    const m = der.querySelector(".rep-montant");
+    m.value = String(montant);
+    m.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    const p = der.querySelector(".rep-payeur");
+    p.value = payeur;
+    p.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  };
+  ajouterRep("Batterie", 70, "acheteur");
+  ajouterRep("Châssis", 30, "vendeur");
+  const prix = doc.getElementById("f-prix");
+  prix.value = "250";
+  prix.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  const tco = premierNombre(doc.getElementById("valTco").textContent);
+  check("S18a  TCO = prix + réparations à la charge de l'acheteur", tco === 250 + 70, "TCO : " + tco);
+  const repsTxt = doc.getElementById("valReps").textContent;
+  check("S18b  parts acheteur / vendeur affichées", /70/.test(repsTxt) && /30/.test(repsTxt), repsTxt);
+  const offre = premierNombre(doc.getElementById("valConseil").textContent);
+  check("S18c  offre max = référence − réparations acheteur", Math.abs(offre - (valInd - 70)) <= 2,
+    "offre : " + offre + " / attendu : " + (valInd - 70));
+  const profil = doc.getElementById("f-profil");
+  profil.value = "revendeur";
+  profil.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  const offreRev = premierNombre(doc.getElementById("valConseil").textContent);
+  check("S18d  profil revendeur → marge de 20 % appliquée", Math.abs(offreRev - Math.round(valInd * 0.8 - 70)) <= 2,
+    "offre revendeur : " + offreRev);
+  const devise = doc.getElementById("f-devise");
+  devise.value = "FCFA (franc CFA)";
+  devise.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  const indFcfa = doc.getElementById("valInd").textContent;
+  check("S18e  FCFA affiché sans décimales", !/,\d{2} FCFA/.test(indFcfa) && indFcfa.indexOf("FCFA") !== -1, indFcfa);
+  const avant = doc.querySelectorAll("#repListe .rep-ligne").length;
+  doc.getElementById("f-importdefauts").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const apres = doc.querySelectorAll("#repListe .rep-ligne").length;
+  check("S18f  import des défauts détectés ajoute des lignes nommées", apres > avant, avant + " → " + apres);
 }
 
 // ------------------------------------------------------------------ bilan

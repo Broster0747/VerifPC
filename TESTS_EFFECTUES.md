@@ -4,6 +4,38 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
+## Version 3.4.0 — bilan retravaillé et module financier multi-profils
+
+1. **Badge PROVISOIRE/FINAL** sur le bilan : affiche « PROVISOIRE (X/13) » tant que l'inspection
+   n'est pas complète, « FINAL » une fois les 13 points évalués.
+2. **Règle de plafonnement explicite** : quand la note est plafonnée par un défaut grave alors que
+   le score paraît correct, une note orange affiche « Score brut : X/100 — note plafonnée à
+   « … » car … » (défaut grave à l'inspection / contrôle automatique en échec / anomalies
+   secondaires).
+3. **Colonnes « Ce qui bloque ou se négocie » / « Ce qui est bon »** : les défauts nommés
+   (contrôles en échec ou à surveiller avec nombre d'alertes, zones d'inspection notées 1–3 avec
+   leur note, informations indisponibles) et les points OK sont listés ; chaque élément est
+   cliquable et amène à la carte ou à la ligne concernée (défilement + surbrillance 1,6 s).
+4. **Bandeau fixe (sticky) en bas de l'inspection** : état du bilan (provisoire/final + X/13) et
+   score en temps réel, bouton « Voir le bilan mis à jour ↑ » (défilement doux + flash) ;
+   masqué à l'impression.
+5. **Module financier V2** : profil d'achat (Particulier / Revendeur / Pro-reconditionneur),
+   valeur de référence marché (estimation automatique « à calibrer » ou référence manuelle),
+   fourchette ± % réglable, marge/décote cible et frais fixes pour les profils professionnels.
+6. **Réparations avec payeur** : chaque ligne porte un payeur (acheteur / vendeur / 50-50) ;
+   le **coût net réel** (TCO) n'inclut que la part acheteur, l'**offre maximum au vendeur** =
+   plafond du profil − réparations à la charge de l'acheteur ; affichage des deux parts.
+7. **Verdict affiné** : BON PRIX (coût réel sous la borne basse de la fourchette et prix ≤ offre
+   max), À NÉGOCIER (montant à demander affiché), TROP CHER (écart affiché).
+8. **Devises** : FCFA sans décimales, autres devises à 2 décimales ; aucune conversion
+   automatique ; avertissement « estimation indicative, à calibrer » avec invite à saisir sa
+   propre référence (moyenne d'annonces locales).
+9. **Import des défauts détectés** : pré-remplit les réparations depuis les contrôles en échec
+   (nom de la carte), la santé batterie < 60 % (SPECS) et les zones d'inspection notées 1–2,
+   sans doublons, coût à saisir par l'utilisateur.
+10. **Vérification automatisée** : 15 nouveaux scénarios jsdom (S17a–h, S18a–f) + S7/S8 réécrits
+    pour le modèle V2 — harnais complet 51/51 PASS, validation 16/16 PASS.
+
 ## Version 3.3.0 — tests interactifs dans le rapport HTML
 
 1. **Barre « Tests interactifs »** en bas du rapport : 6 boutons (clavier, écran, pavé tactile,

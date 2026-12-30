@@ -58,13 +58,31 @@ est en lecture seule, il est placé dans le dossier temporaire de Windows). Ce r
   navigateur, et les points importants (écran, ports, ventilation, chargeur) pèsent plus lourd
   dans le score ;
 - le panneau **« Bilan complet & avis final »** se met à jour **en direct** avec vos curseurs :
-  score d'inspection, score global combiné (70 % automatique + 30 % inspection), **avis d'achat
-  final** (Bon candidat / À négocier / À éviter / Bilan provisoire) et la liste des raisons ;
-- la section **« Prix, réparations et estimation »** : saisissez le prix demandé (avec la devise de
-  votre choix), listez les réparations à prévoir — AchatPC calcule une **valeur indicative** de la
-  machine (processeur, RAM, stockage, carte graphique, état), le **total des réparations**, et un
-  **prix d'achat raisonnable conseillé**, comparé au prix demandé (BON PRIX / À NÉGOCIER / TROP
-  CHER). L'estimation est indicative : comparez toujours avec les annonces de votre région ;
+  badge **PROVISOIRE (X/13)** qui passe en **FINAL** quand l'inspection est complète, score
+  d'inspection, score global combiné (70 % automatique + 30 % inspection), **avis d'achat final**
+  (Bon candidat / À négocier / À éviter / Bilan provisoire) ;
+- si la note est **plafonnée** par un défaut grave alors que le score semble correct, une ligne
+  l'explique clairement : *« Score brut : 64/100 — note plafonnée à « Mauvais » car au moins un
+  défaut grave a été détecté… »* ;
+- deux colonnes **« Ce qui bloque ou se négocie »** / **« Ce qui est bon »** nomment directement
+  les défauts et les points OK (chaque élément est **cliquable** et amène à la carte ou à la ligne
+  d'inspection concernée avec une surbrillance) ;
+- en bas du tableau d'inspection, un **bandeau fixe** affiche le bilan en temps réel
+  (provisoire/final + score) avec un bouton **« Voir le bilan mis à jour ↑ »** qui remonte au
+  bilan en le mettant en évidence ;
+- la section **« Prix, réparations et estimation »** adaptée à **votre profil d'achat**
+  (Particulier / Revendeur / Pro-reconditionneur) :
+  - **réparations avec payeur** : indiquez pour chaque ligne qui paie (acheteur, vendeur ou 50/50) —
+    seule la part acheteur entre dans votre coût réel ;
+  - **valeur de référence marché** : estimation automatique *(indicative, à calibrer)* ou votre
+    propre référence (moyenne d'annonces locales), avec fourchette ± % réglable ;
+  - **coût net réel** (prix demandé + réparations à votre charge), **offre maximum conseillée au
+    vendeur** (marge et frais fixes pris en compte pour revendeur/pro) et **verdict** :
+    BON PRIX / À NÉGOCIER (montant à demander) / TROP CHER (écart) ;
+  - bouton **« Importer les défauts détectés »** : pré-remplit les réparations depuis les contrôles
+    en échec et les points d'inspection notés 1 ou 2 ;
+  - **devise** : FCFA sans décimales, €/$/£/CHF/DH/DA/DT avec 2 décimales — **aucune conversion
+    automatique** : saisissez les montants dans la devise choisie ;
 - la section **« Avis IA »** apparaît uniquement si vous l'avez demandée depuis la fenêtre
   (bouton **🤖 Avis IA (en ligne)**, voir ci-dessous) ;
 - un bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression ; utilisez
