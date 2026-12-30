@@ -82,9 +82,18 @@ est en lecture seule, il est placé dans le dossier temporaire de Windows). Ce r
   - bouton **« Importer les défauts détectés »** : pré-remplit les réparations depuis les contrôles
     en échec et les points d'inspection notés 1 ou 2 ;
   - **devise** : FCFA sans décimales, €/$/£/CHF/DH/DA/DT avec 2 décimales — **aucune conversion
-    automatique** : saisissez les montants dans la devise choisie ;
+    automatique** : en cas de changement de devise, un choix explicite vous demande si les chiffres
+    restent identiques ; si la devise n'est pas l'euro, la valeur auto est marquée « base calculée
+    en € » pour éviter tout chiffre aberrant ;
 - la section **« Avis IA »** apparaît uniquement si vous l'avez demandée depuis la fenêtre
   (bouton **🤖 Avis IA (en ligne)**, voir ci-dessous) ;
+- dans le tableau d'inspection, un bouton **« ▶ Tester »** directement sur les lignes écran,
+  clavier, pavé tactile, audio, micro et webcam ; à la fermeture du test, retour automatique à la
+  ligne avec **focus sur le curseur 1–5** et badge « ✔ Test effectué à l'instant » (la note saisie
+  n'est jamais effacée) ;
+- les défauts listés dans le bilan et importés dans les réparations sont **dédupliqués par
+  composant** (un même défaut repéré par le scan auto et l'inspection ne donne qu'une seule ligne,
+  avec badge « Sources : Auto + Physique ») ;
 - un bouton **Imprimer** intégré (les détails s'ouvrent automatiquement à l'impression ; utilisez
   « Enregistrer en PDF » de votre navigateur si besoin).
 
@@ -198,7 +207,7 @@ directement dans le navigateur, pendant ou après l'inspection :
 
 | Test | Ce qu'il fait |
 |---|---|
-| ⌨ **Test clavier** | Grille AZERTY complète : chaque touche physique pressée passe au **vert** (détection sur le code physique de la touche, fiable pour les touches mortes `^ ¨`, les symboles `! §`, `* µ`, `ù %` et les flèches). Compteur « X / N touches détectées ». |
+| ⌨ **Test clavier** | Clavier en **rangées physiques fidèles** (Échap/F1–F12, chiffres, AZERTYUIOP, QSDFGHJKLM, WXCVBN, espace + flèches) : chaque touche pressée passe au **vert** (détection sur le code physique, fiable pour les touches mortes et symboles). Sélecteur **AZERTY/QWERTY**, case **« Afficher le pavé numérique »**, bouton **Réinitialiser**, compteur « X / N touches détectées ». **Échap : 1 appui = touche testée ; 2 appuis rapides = fermer** — la progression est conservée à la fermeture. |
 | 🖥 **Test écran** | Enchaînement blanc → noir → rouge → vert → bleu → gris → **damier** au clic, pour repérer pixels morts, taches et fuites de lumière. Bouton **Plein écran**. |
 | 🖱 **Test pavé tactile** | Zone de tracé + compteurs de clics gauche, clic droit et molette. |
 | 🔊 **Test audio** | Tonalité côté **gauche**, **centre**, **droite** : repère un haut-parleur muet ou grésillant. |

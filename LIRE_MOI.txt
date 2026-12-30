@@ -39,6 +39,11 @@ NOUVEAUTES v3
 - Avis IA facultatif (bouton dedie, n'utilise Internet QUE sur
   votre clic, avec votre cle API gratuite personnelle).
 - Estimation de valeur et prix conseille avec reparations.
+- Corrections terrain : defautes dedupliquees (plus de lignes
+  doubles), devise confirmee au changement, bouton Tester
+  directement sur chaque ligne d'inspection, clavier en
+  rangees AZERTY/QWERTY avec pave numerique optionnel,
+  Echap securise (1 appui = touche testee, 2 appuis = fermer).
 - Bilan ameliore : badge provisoire/final, explication du
   plafonnement de note, liste nommee des defauts et points OK.
 - Module prix multi-profils (particulier, revendeur, atelier) :

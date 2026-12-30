@@ -295,9 +295,11 @@ let valeurBase = NaN;
   check("S16e  touche Backspace détectée via e.code (comptée une seule fois)", /^1 \/ \d+/.test(apres1) && /^1 \/ \d+/.test(compteur.textContent),
     apres1 + " puis " + compteur.textContent);
 
-  const evEsc = new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true });
-  dom.window.dispatchEvent(evEsc);
-  check("S16f  fermeture de la modale par Échap", modal.style.display === "none", modal.style.display);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+  const encoreOuverte = modal.style.display;
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+  check("S16f  Échap simple garde le test clavier ouvert, double appui ferme",
+    encoreOuverte === "block" && modal.style.display === "none", encoreOuverte + " puis " + modal.style.display);
 
   const srcOk = ["IntlBackslash", "BracketLeft", "ArrowUp", "e.code", "preventDefault", "getUserMedia", "createStereoPanner"]
     .every((s) => html.indexOf(s) !== -1);
@@ -379,14 +381,87 @@ let valeurBase = NaN;
   check("S18d  profil revendeur → marge de 20 % appliquée", Math.abs(offreRev - Math.round(valInd * 0.8 - 70)) <= 2,
     "offre revendeur : " + offreRev);
   const devise = doc.getElementById("f-devise");
+  dom.window.confirm = () => true;
   devise.value = "FCFA (franc CFA)";
-  devise.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  devise.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   const indFcfa = doc.getElementById("valInd").textContent;
   check("S18e  FCFA affiché sans décimales", !/,\d{2} FCFA/.test(indFcfa) && indFcfa.indexOf("FCFA") !== -1, indFcfa);
   const avant = doc.querySelectorAll("#repListe .rep-ligne").length;
+  setBareme(dom, 7, 2);
   doc.getElementById("f-importdefauts").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
   const apres = doc.querySelectorAll("#repListe .rep-ligne").length;
   check("S18f  import des défauts détectés ajoute des lignes nommées", apres > avant, avant + " → " + apres);
+}
+
+// S19 — Lots A/B/C : déduplication, clavier physique, tests par ligne, devise explicite
+{
+  const patched = patcherSpecs(html, { batterieSante: 40 });
+  const dom = chargerRapport(patched);
+  const doc = dom.window.document;
+  setBareme(dom, 12, 1);
+  doc.getElementById("f-importdefauts").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const l1 = doc.querySelectorAll("#repListe .rep-ligne").length;
+  doc.getElementById("f-importdefauts").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const l2 = doc.querySelectorAll("#repListe .rep-ligne").length;
+  check("S19a  ré-import sans doublon (clé de domaine)", l1 === l2, l1 + " puis " + l2);
+  const srcBadges = Array.from(doc.querySelectorAll(".rep-src")).map((b) => b.textContent).join(" | ");
+  check("S19b  fusion des sources (Auto + Physique) affichée", /Auto \+ Physique/.test(srcBadges), srcBadges || "aucun badge");
+}
+
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  doc.querySelector('[data-open-test="clavier"]').dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const rows = doc.querySelectorAll("#kb-grille .kb-row");
+  check("S19c  clavier en rangées physiques (6 rangées AZERTY)", rows.length === 6, rows.length + " rangée(s)");
+  const numpadAvant = doc.querySelectorAll(".kb-numpad .kb-touche").length;
+  const chk = doc.getElementById("kb-numpad");
+  chk.checked = true;
+  chk.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  const numpadApres = doc.querySelectorAll(".kb-numpad .kb-touche").length;
+  check("S19d  pavé numérique optionnel (17 touches)", numpadAvant === 0 && numpadApres === 17, numpadAvant + " → " + numpadApres);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Numpad7", key: "7", bubbles: true }));
+  const cpt1 = doc.getElementById("kb-compteur").textContent;
+  doc.getElementById("kb-reset").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const cpt2 = doc.getElementById("kb-compteur").textContent;
+  check("S19e  compteur numpad + bouton Réinitialiser", /^1 \//.test(cpt1) && /^0 \//.test(cpt2), cpt1 + " puis " + cpt2);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+  const ouverteApres1 = doc.getElementById("modal-test").style.display;
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+  const fermeeApres2 = doc.getElementById("modal-test").style.display;
+  check("S19f  Échap simple = touche testée (modale ouverte), double appui = fermer",
+    ouverteApres1 === "block" && fermeeApres2 === "none", ouverteApres1 + " puis " + fermeeApres2);
+}
+
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  const boutons = doc.querySelectorAll(".test-ligne");
+  check("S19g  6 boutons Tester dans les lignes d'inspection", boutons.length === 6, boutons.length + " bouton(s)");
+  const btnClavier = doc.querySelector('.test-ligne[data-test="clavier"]');
+  btnClavier.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const ouverte = doc.getElementById("modal-test").style.display;
+  doc.getElementById("modal-fermer").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const tr = doc.getElementById("ligne-" + btnClavier.getAttribute("data-ligne"));
+  const flag = tr ? tr.querySelector(".test-flag") : null;
+  const focusSurSlider = doc.activeElement === tr.querySelector("input.bareme");
+  check("S19h  fermeture → badge « Test effectué » + focus sur le curseur de la ligne",
+    ouverte === "block" && !!flag && /Test effectué/.test(flag.textContent) && focusSurSlider,
+    "ouverte=" + ouverte + " flag=" + !!flag + " focus=" + focusSurSlider);
+}
+
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  dom.window.confirm = () => true;
+  const avant = premierNombre(doc.getElementById("valInd").textContent);
+  const devise = doc.getElementById("f-devise");
+  devise.value = "FCFA (franc CFA)";
+  devise.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  const apresTxt = doc.getElementById("valInd").textContent;
+  const apres = premierNombre(apresTxt);
+  check("S19i  changement de devise confirmé : chiffres conservés, libellé FCFA",
+    apres === avant && apresTxt.indexOf("FCFA") !== -1, apresTxt.slice(0, 70));
 }
 
 // ------------------------------------------------------------------ bilan

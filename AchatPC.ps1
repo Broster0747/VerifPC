@@ -21,7 +21,7 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil    = '3.4.0'
+$script:VersionOutil    = '3.5.0'
 $script:Journal         = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries   = $true
 $script:DernierRapport  = $null
@@ -1815,6 +1815,10 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('.dossier-form{display:flex;flex-wrap:wrap;gap:12px}.champ{flex:1 1 200px}.champ label{display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:4px}.champ input,.champ select,.champ textarea{width:100%;border:1px solid #CBD5E1;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff}')
     [void]$sb.AppendLine('.champ textarea{min-height:60px;resize:vertical}.champ input:focus,.champ select:focus,.champ textarea:focus{outline:none;border-color:#2563EB}')
     [void]$sb.AppendLine('.rep-ligne{display:flex;gap:8px;align-items:center;margin-top:6px}.rep-ligne input,.rep-ligne select{border:1px solid #CBD5E1;border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;background:#fff}.rep-desc{flex:1 1 220px}.rep-montant{flex:0 0 110px;text-align:right}.rep-payeur{flex:0 0 170px;font-size:12.5px}.rep-suppr{border:none;background:#FEE2E2;color:#991B1B;border-radius:8px;width:30px;height:34px;font-size:15px;font-weight:800;cursor:pointer}.rep-suppr:hover{background:#FCA5A5}')
+    [void]$sb.AppendLine('.rep-src{font-size:10.5px;font-weight:700;border-radius:999px;padding:2px 8px;background:#E0E7FF;color:#3730A3;white-space:nowrap}')
+    [void]$sb.AppendLine('.kb-row{display:flex;gap:4px;margin-top:4px;justify-content:center;flex-wrap:wrap}.kb-touche{min-width:34px;padding:8px 4px;border-radius:8px;background:#1E293B;border:1px solid #475569;font-size:11.5px;color:#F8FAFC;text-align:center}.kb-touche.large{min-width:64px}.kb-touche.espace{flex:1;min-width:160px}.kb-touche.vue{background:#10B981;color:#0F172A;font-weight:700}.kb-numpad{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px;max-width:300px;margin-left:auto;margin-right:auto}')
+    [void]$sb.AppendLine('.test-flag{display:inline-block;margin-left:8px;font-size:10.5px;font-weight:700;border-radius:999px;padding:2px 8px;background:#DCFCE7;color:#14532D;vertical-align:middle}')
+    [void]$sb.AppendLine('.test-ligne{margin-top:8px}')
     [void]$sb.AppendLine('#blocEstim{margin-top:14px;border-top:1px dashed #CBD5E1;padding-top:12px;font-size:13.5px}#blocEstim .l{display:flex;justify-content:space-between;gap:10px;padding:3px 0}#blocEstim .l b{text-align:right}#blocEstim .verdictprix{margin-top:8px;border-radius:10px;padding:10px 14px;font-weight:800;color:#fff;text-align:center;transition:background-color .3s}')
     [void]$sb.AppendLine('.avertissement{margin-top:8px;font-size:11.5px;color:#92400E;background:#FEF3C7;border-radius:8px;padding:8px 12px}')
     [void]$sb.AppendLine('.badge-bilan{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.06em;border-radius:999px;padding:3px 12px;margin-bottom:6px;background:#F1F5F9;color:#64748B;transition:background-color .3s,color .3s}.badge-bilan.final{background:#DCFCE7;color:#14532D}')
@@ -2015,12 +2019,13 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('</div>')
     [void]$sb.AppendLine('<p style="font-size:13px;color:#475569;margin:0 0 12px">Faites glisser le curseur de chaque point pour noter son état réel de <b>1 (très mauvais)</b> à <b>5 (excellent)</b>, et laissez-le sur <b>0</b> si vous n''avez pas vérifié. Astuce : testez le clavier touche par touche avec le bouton <b>« Tester le clavier »</b> de la fenêtre AchatPC, puis recopiez le résultat dans la note. Vos évaluations alimentent le bilan en direct.</p>')
     [void]$sb.AppendLine('<table class="liste" id="tableInspection"><tr><th style="width:190px">Votre note</th><th style="width:150px">Zone</th><th>À vérifier + note</th></tr>')
+    $testsLigne = @{ 'Écran' = 'ecran'; 'Clavier' = 'clavier'; 'Pavé tactile' = 'trackpad'; 'Audio' = 'audio'; 'Microphone' = 'micro'; 'Webcam' = 'webcam' }
     $iCase = 0
     foreach ($c in $script:ChecklistPhysique) {
         $poids = [int]$poidsZone[$c.Zone]
         $classeGrav = if ($poids -ge 3) { 'g3' } elseif ($poids -eq 2) { 'g2' } else { 'g1' }
         $libGrav = if ($poids -ge 3) { 'important' } elseif ($poids -eq 2) { 'moyen' } else { 'secondaire' }
-        [void]$sb.AppendLine('<tr id="ligne-' + $iCase + '" data-i="' + $iCase + '" data-poids="' + $poids + '"><td><input type="range" class="bareme" min="0" max="5" step="1" value="0" data-bareme="' + $iCase + '" aria-label="Note de la zone ' + (ConvertTo-HtmlTexte $c.Zone) + '"><span class="bareme-val" id="baremeVal-' + $iCase + '">Non évalué</span></td><td class="zone"><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b><span class="gravpill ' + $classeGrav + '">' + $libGrav + '</span></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '<input type="text" class="note-input" data-note="' + $iCase + '" placeholder="Note facultative…"></td></tr>')
+        [void]$sb.AppendLine('<tr id="ligne-' + $iCase + '" data-i="' + $iCase + '" data-poids="' + $poids + '"><td><input type="range" class="bareme" min="0" max="5" step="1" value="0" data-bareme="' + $iCase + '" aria-label="Note de la zone ' + (ConvertTo-HtmlTexte $c.Zone) + '"><span class="bareme-val" id="baremeVal-' + $iCase + '">Non évalué</span>' + $(if ($testsLigne.ContainsKey($c.Zone)) { '<br><button class="outil test-ligne" type="button" data-test="' + $testsLigne[$c.Zone] + '" data-ligne="' + $iCase + '">▶ Tester</button>' } else { '' }) + '</td><td class="zone"><b>' + (ConvertTo-HtmlTexte $c.Zone) + '</b><span class="gravpill ' + $classeGrav + '">' + $libGrav + '</span></td><td>' + (ConvertTo-HtmlTexte $c.Points) + '<input type="text" class="note-input" data-note="' + $iCase + '" placeholder="Note facultative…"></td></tr>')
         $iCase++
     }
     [void]$sb.AppendLine('</table>')
@@ -2086,10 +2091,11 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('function symboleDevise(){ return (DOS.devise || "€").replace(/\(.*\)/, "").trim(); }')
     [void]$sb.AppendLine('function chargerDossier(){ var d = {}; try { d = JSON.parse(localStorage.getItem("achatpc-dossier") || "{}") || {}; } catch(e) {} DOS.prix = d.prix || ""; DOS.devise = d.devise || "€ (euro)"; DOS.vendeur = d.vendeur || ""; DOS.commentaire = d.commentaire || ""; document.getElementById("f-prix").value = DOS.prix; document.getElementById("f-devise").value = DOS.devise; document.getElementById("f-vendeur").value = DOS.vendeur; document.getElementById("f-commentaire").value = DOS.commentaire; }')
     [void]$sb.AppendLine('function enregistrerDossier(){ try { localStorage.setItem("achatpc-dossier", JSON.stringify(DOS)); } catch(e) {} }')
-    [void]$sb.AppendLine('["f-prix","f-devise","f-vendeur","f-commentaire"].forEach(function(id){ document.getElementById(id).addEventListener("input", function(){ DOS.prix = document.getElementById("f-prix").value; DOS.devise = document.getElementById("f-devise").value; DOS.vendeur = document.getElementById("f-vendeur").value; DOS.commentaire = document.getElementById("f-commentaire").value; enregistrerDossier(); majBilan(); }); });')
+    [void]$sb.AppendLine('["f-prix","f-vendeur","f-commentaire"].forEach(function(id){ document.getElementById(id).addEventListener("input", function(){ DOS.prix = document.getElementById("f-prix").value; DOS.vendeur = document.getElementById("f-vendeur").value; DOS.commentaire = document.getElementById("f-commentaire").value; enregistrerDossier(); majBilan(); }); });')
+    [void]$sb.AppendLine('document.getElementById("f-devise").addEventListener("change", function(){ var ancienne = DOS.devise; var nvl = document.getElementById("f-devise").value; if (ancienne !== nvl && (DOS.prix || REPS.some(function(r){ return parseFloat(r.montant) > 0; }))) { var ok = window.confirm("Vous changez de devise.\nOK : garder les chiffres identiques (changer uniquement le libellé).\nAnnuler : revenir à " + ancienne + "."); if (!ok) { document.getElementById("f-devise").value = ancienne; return; } } DOS.devise = nvl; enregistrerDossier(); majBilan(); });')
     [void]$sb.AppendLine('["f-profil","f-refmarche","f-fourchette","f-marge","f-frais"].forEach(function(id){ document.getElementById(id).addEventListener("input", function(){ FIN.profil = document.getElementById("f-profil").value; FIN.refMarche = document.getElementById("f-refmarche").value; FIN.fourchette = parseFloat(document.getElementById("f-fourchette").value); if (!isFinite(FIN.fourchette) || FIN.fourchette <= 0) { FIN.fourchette = 15; } FIN.marge = parseFloat(document.getElementById("f-marge").value); if (!isFinite(FIN.marge) || FIN.marge < 0) { FIN.marge = 20; } FIN.frais = document.getElementById("f-frais").value; enregistrerFin(); majBilan(); }); });')
     [void]$sb.AppendLine('document.getElementById("f-utiliser-auto").addEventListener("click", function(){ FIN.refMarche = ""; document.getElementById("f-refmarche").value = ""; enregistrerFin(); majBilan(); });')
-    [void]$sb.AppendLine('function chargerReps(){ try { REPS = JSON.parse(localStorage.getItem("achatpc-reparations") || "[]") || []; } catch(e) { REPS = []; } if (REPS.length === 0) { REPS = [{ desc: "", montant: "", payeur: "acheteur" }]; } REPS.forEach(function(r){ if (!r.payeur) { r.payeur = "acheteur"; } }); }')
+    [void]$sb.AppendLine('function chargerReps(){ try { REPS = JSON.parse(localStorage.getItem("achatpc-reparations") || "[]") || []; } catch(e) { REPS = []; } if (REPS.length === 0) { REPS = [{ desc: "", montant: "", payeur: "acheteur" }]; } REPS.forEach(function(r){ if (!r.payeur) { r.payeur = "acheteur"; } if (!r.domain) { r.domain = cleDomaine(r.desc); } if (r.src === undefined || r.src === null) { r.src = ""; } }); }')
     [void]$sb.AppendLine('function enregistrerReps(){ try { localStorage.setItem("achatpc-reparations", JSON.stringify(REPS)); } catch(e) {} }')
     [void]$sb.AppendLine('function dessinerReps(){')
     [void]$sb.AppendLine('var cont = document.getElementById("repListe"); cont.innerHTML = "";')
@@ -2104,19 +2110,19 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('d.addEventListener("input", function(){ REPS[idx].desc = d.value; enregistrerReps(); majBilan(); });')
     [void]$sb.AppendLine('m.addEventListener("input", function(){ REPS[idx].montant = m.value; enregistrerReps(); majBilan(); });')
     [void]$sb.AppendLine('s.addEventListener("click", function(){ REPS.splice(idx, 1); enregistrerReps(); dessinerReps(); majBilan(); });')
-    [void]$sb.AppendLine('div.appendChild(d); div.appendChild(m); div.appendChild(p); div.appendChild(s); cont.appendChild(div);')
+    [void]$sb.AppendLine('div.appendChild(d); div.appendChild(m); div.appendChild(p); if (rep.src) { var bs = document.createElement("span"); bs.className = "rep-src"; bs.textContent = "Sources : " + rep.src.split("+").map(function(s2){ return s2.charAt(0).toUpperCase() + s2.slice(1); }).join(" + "); div.appendChild(bs); } div.appendChild(s); cont.appendChild(div);')
     [void]$sb.AppendLine('});')
     [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('document.getElementById("f-ajoutrep").addEventListener("click", function(){ REPS.push({ desc: "", montant: "", payeur: "acheteur" }); dessinerReps(); });')
     [void]$sb.AppendLine('function partsReps(){ var t = { tot: 0, ach: 0, vnd: 0 }; REPS.forEach(function(r){ var v = parseFloat(r.montant); if (isNaN(v) || v <= 0) { return; } t.tot += v; if (r.payeur === "vendeur") { t.vnd += v; } else if (r.payeur === "partage") { t.ach += v / 2; t.vnd += v / 2; } else { t.ach += v; } }); return t; }')
+    [void]$sb.AppendLine('function cleDomaine(t){ t = (t || "").toLowerCase(); if (/batterie|chargeur/.test(t)) { return "battery"; } if (/stockage|disque|smart|nvme|ssd|hdd/.test(t)) { return "storage"; } if (/écran|ecran|display|sortie vidéo|sortie video|graphique/.test(t)) { return "display"; } if (/clavier/.test(t)) { return "keyboard"; } if (/pavé|pave|touchpad/.test(t)) { return "touchpad"; } if (/audio|haut-parleur|haut parleur/.test(t)) { return "audio"; } if (/micro/.test(t)) { return "mic"; } if (/webcam|caméra|camera/.test(t)) { return "webcam"; } if (/châssis|chassis|boîtier|coque/.test(t)) { return "chassis"; } if (/charnière|charniere/.test(t)) { return "hinges"; } if (/ventilation|ventilateur|thermique|température|chauffe/.test(t)) { return "thermal"; } if (/port|usb/.test(t)) { return "ports"; } if (/réseau|reseau|wifi|ethernet/.test(t)) { return "network"; } if (/sécurité|securite|bitlocker|secure boot|antivirus/.test(t)) { return "security"; } return "autre:" + t.replace(/[^a-z0-9]+/g, "-"); }')
     [void]$sb.AppendLine('document.getElementById("f-importdefauts").addEventListener("click", function(){')
-    [void]$sb.AppendLine('var existants = {}; REPS.forEach(function(r){ if (r.desc) { existants[r.desc.toLowerCase()] = true; } });')
     [void]$sb.AppendLine('var ajoutees = 0;')
-    [void]$sb.AppendLine('function importer(desc){ if (!desc || existants[desc.toLowerCase()]) { return; } REPS.push({ desc: desc, montant: "", payeur: "acheteur" }); ajoutees++; existants[desc.toLowerCase()] = true; }')
-    [void]$sb.AppendLine('if (SPECS.batterieSante !== null && SPECS.batterieSante !== undefined && SPECS.batterieSante < 60) { importer("Batterie usée (santé " + SPECS.batterieSante + " %)"); }')
-    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("article.carte"), function(c){ if (c.getAttribute("data-statut") === "Echec") { var h = c.querySelector("h3"); if (h) { importer(h.textContent + " — en échec"); } } });')
-    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ var v = parseInt(evals[tr.getAttribute("data-i")], 10); if (!(v >= 1 && v <= 2)) { return; } var z = tr.querySelector(".zone b"); if (z) { importer("Inspection : " + z.textContent + " (note " + v + "/5)"); } });')
-    [void]$sb.AppendLine('if (ajoutees === 0) { importer("Réparation à préciser"); }')
+    [void]$sb.AppendLine('function importer(desc, domaine, source){ if (!desc) { return; } var cle = domaine || cleDomaine(desc); var existant = null; REPS.forEach(function(r){ if (r.domain === cle) { existant = r; } }); if (existant) { if (source && (existant.src || "").indexOf(source) === -1) { existant.src = existant.src ? existant.src + "+" + source : source; } return; } REPS.push({ desc: desc, montant: "", payeur: "acheteur", domain: cle, src: source || "" }); ajoutees++; }')
+    [void]$sb.AppendLine('if (SPECS.batterieSante !== null && SPECS.batterieSante !== undefined && SPECS.batterieSante < 60) { importer("Batterie usée (santé " + SPECS.batterieSante + " %)", "battery", "auto"); }')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("article.carte"), function(c){ if (c.getAttribute("data-statut") === "Echec") { var h = c.querySelector("h3"); if (h) { importer(h.textContent + " — en échec", null, "auto"); } } });')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("table.liste tr[data-i]"), function(tr){ var v = parseInt(evals[tr.getAttribute("data-i")], 10); if (!(v >= 1 && v <= 2)) { return; } var z = tr.querySelector(".zone b"); if (z) { importer("Inspection : " + z.textContent + " (note " + v + "/5)", cleDomaine(z.textContent), "physique"); } });')
+    [void]$sb.AppendLine('if (ajoutees === 0 && REPS.filter(function(r){ return r.desc; }).length === 0) { importer("Réparation à préciser"); }')
     [void]$sb.AppendLine('enregistrerReps(); dessinerReps(); majBilan();')
     [void]$sb.AppendLine('});')
     [void]$sb.AppendLine('function classeCpu(n){')
@@ -2206,8 +2212,13 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('bloq.innerHTML = ""; pos.innerHTML = "";')
     [void]$sb.AppendLine('function ajouterPointe(ul, txt, cible, discret){ var li = document.createElement("li"); if (cible) { var a = document.createElement("a"); a.textContent = txt; a.setAttribute("data-cible", cible); li.appendChild(a); } else { li.textContent = txt; } if (discret) { li.className = "rien"; } ul.appendChild(li); }')
     [void]$sb.AppendLine('var nbBloq = 0, nbPos = 0;')
-    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("article.carte"), function(c){ var st = c.getAttribute("data-statut"); var h = c.querySelector("h3"); var nom = h ? h.textContent : "Contrôle"; var nb = parseInt(c.getAttribute("data-alertes"), 10) || 0; var det = nb > 0 ? " (" + nb + " alerte" + (nb > 1 ? "s" : "") + ")" : ""; if (st === "Echec") { ajouterPointe(bloq, nom + " : contrôle en échec" + det, c.id); nbBloq++; } else if (st === "Surveiller") { ajouterPointe(bloq, nom + " : à surveiller" + det, c.id); nbBloq++; } else if (st === "Reussi") { ajouterPointe(pos, nom + " : OK", c.id); nbPos++; } });')
-    [void]$sb.AppendLine('for (var zi = 0; zi < POIDS.length; zi++) { var vz = parseInt(evals[zi], 10); if (!(vz >= 1 && vz <= 5)) { continue; } var trz = lignes[zi]; var bz = trz ? trz.querySelector(".zone b") : null; var nomZ = bz ? bz.textContent : ("Zone " + (zi + 1)); if ((vz <= 2 && POIDS[zi] >= 3) || vz === 1) { ajouterPointe(bloq, "Inspection : " + nomZ + " (" + vz + "/5 — grave)", "ligne-" + zi); nbBloq++; } else if (vz === 2 || vz === 3) { ajouterPointe(bloq, "Inspection : " + nomZ + " (" + vz + "/5 — à négocier)", "ligne-" + zi); nbBloq++; } else { ajouterPointe(pos, "Inspection : " + nomZ + " (" + vz + "/5)", "ligne-" + zi); nbPos++; } }')
+    [void]$sb.AppendLine('var itemsBloq = {}, itemsPos = {}, ordreBloq = [], ordrePos = [];')
+    [void]$sb.AppendLine('function pousserPt(items, ordre, cle, rang, txt, cible, source){ var it = items[cle]; if (!it) { it = { rang: -1, txt: txt, cible: cible, src: [] }; items[cle] = it; ordre.push(cle); } if (rang > it.rang) { it.rang = rang; it.txt = txt; it.cible = cible; } if (source && it.src.indexOf(source) === -1) { it.src.push(source); } }')
+    [void]$sb.AppendLine('function suffixeSrc(it){ return it.src.length > 1 ? " (Sources : " + it.src.join(" + ") + ")" : ""; }')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("article.carte"), function(c){ var st = c.getAttribute("data-statut"); var h = c.querySelector("h3"); var nom = h ? h.textContent : "Contrôle"; var nb = parseInt(c.getAttribute("data-alertes"), 10) || 0; var det = nb > 0 ? " (" + nb + " alerte" + (nb > 1 ? "s" : "") + ")" : ""; var cle = cleDomaine(nom); if (st === "Echec") { pousserPt(itemsBloq, ordreBloq, cle, 3, nom + " : contrôle en échec" + det, c.id, "Auto"); } else if (st === "Surveiller") { pousserPt(itemsBloq, ordreBloq, cle, 2, nom + " : à surveiller" + det, c.id, "Auto"); } else if (st === "Reussi") { pousserPt(itemsPos, ordrePos, cle, 0, nom + " : OK", c.id, "Auto"); } });')
+    [void]$sb.AppendLine('for (var zi = 0; zi < POIDS.length; zi++) { var vz = parseInt(evals[zi], 10); if (!(vz >= 1 && vz <= 5)) { continue; } var trz = lignes[zi]; var bz = trz ? trz.querySelector(".zone b") : null; var nomZ = bz ? bz.textContent : ("Zone " + (zi + 1)); var cleZ = cleDomaine(nomZ); if ((vz <= 2 && POIDS[zi] >= 3) || vz === 1) { pousserPt(itemsBloq, ordreBloq, cleZ, 3, "Inspection : " + nomZ + " (" + vz + "/5 — grave)", "ligne-" + zi, "Physique"); } else if (vz === 2 || vz === 3) { pousserPt(itemsBloq, ordreBloq, cleZ, vz === 2 ? 2 : 1, "Inspection : " + nomZ + " (" + vz + "/5 — à négocier)", "ligne-" + zi, "Physique"); } else { pousserPt(itemsPos, ordrePos, cleZ, 0, "Inspection : " + nomZ + " (" + vz + "/5)", "ligne-" + zi, "Physique"); } }')
+    [void]$sb.AppendLine('ordreBloq.forEach(function(k){ var it = itemsBloq[k]; if (it.rang < 1) { return; } ajouterPointe(bloq, it.txt + suffixeSrc(it), it.cible); nbBloq++; });')
+    [void]$sb.AppendLine('ordrePos.forEach(function(k){ var it = itemsPos[k]; ajouterPointe(pos, it.txt + suffixeSrc(it), it.cible); nbPos++; });')
     [void]$sb.AppendLine('if (AUTO.indisponibles > 0) { ajouterPointe(bloq, AUTO.indisponibles + " information(s) indisponible(s) — pas une panne", null, true); }')
     [void]$sb.AppendLine('if (DOS.prix) { ajouterPointe(bloq, "💰 Prix demandé : " + DOS.prix + " " + symboleDevise() + " — voir l''estimation ci-dessus", null, true); }')
     [void]$sb.AppendLine('if (nbBloq === 0) { ajouterPointe(bloq, "Aucun point bloquant identifié pour l''instant", null, true); }')
@@ -2234,6 +2245,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('ESTIM.conseil = Math.round(offreMax); ESTIM.net = Math.round(plafond);')
     [void]$sb.AppendLine('document.getElementById("valConseil").textContent = fmtMontant(ESTIM.conseil) + (FIN.profil === "particulier" ? "" : "  (marge " + FIN.marge + " % appliquée)");')
     [void]$sb.AppendLine('var libMid = (parseFloat(FIN.refMarche) > 0) ? "votre référence" : "estimation indicative, à calibrer";')
+    [void]$sb.AppendLine('if (symboleDevise() !== "€" && !(parseFloat(FIN.refMarche) > 0)) { libMid += " — base calculée en €, saisissez votre référence locale en " + symboleDevise(); }')
     [void]$sb.AppendLine('document.getElementById("valInd").textContent = fmtMontant(ESTIM.valeur) + "  (fourchette " + Math.round(mid * (1 - spread)) + " à " + Math.round(mid * (1 + spread)) + " — " + libMid + ")";')
     [void]$sb.AppendLine('document.getElementById("valReps").textContent = parts.tot > 0 ? (fmtMontant(Math.round(parts.tot)) + "  (pour vous " + fmtMontant(Math.round(parts.ach)) + " · pour le vendeur " + fmtMontant(Math.round(parts.vnd)) + ")") : "aucune";')
     [void]$sb.AppendLine('document.getElementById("valTco").textContent = ask !== null ? fmtMontant(Math.round(ask + parts.ach)) : "–";')
@@ -2293,44 +2305,71 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('var contenu = document.getElementById("modal-contenu");')
     [void]$sb.AppendLine('var fluxActif = null;')
     [void]$sb.AppendLine('var gestClavier = null;')
+    [void]$sb.AppendLine('var testCourant = null;')
+    [void]$sb.AppendLine('var dernierEsc = 0;')
+    [void]$sb.AppendLine('var ligneOuverte = null;')
     [void]$sb.AppendLine('function stopMedia(){')
     [void]$sb.AppendLine('if (fluxActif) { fluxActif.getTracks().forEach(function(t){ t.stop(); }); fluxActif = null; }')
     [void]$sb.AppendLine('if (gestClavier) { window.removeEventListener("keydown", gestClavier, true); gestClavier = null; }')
     [void]$sb.AppendLine('}')
+    [void]$sb.AppendLine('function signalerRetourLigne(){ if (ligneOuverte === null) { return; } var numL = ligneOuverte; ligneOuverte = null; var tr = document.getElementById("ligne-" + numL); if (!tr) { return; } if (tr.scrollIntoView) { tr.scrollIntoView({ behavior: "smooth", block: "center" }); } var sl = tr.querySelector("input.bareme"); if (sl) { try { sl.focus(); } catch(e3) {} } var td0 = tr.querySelector("td"); if (td0 && !td0.querySelector(".test-flag")) { var f = document.createElement("span"); f.className = "test-flag"; f.textContent = "✔ Test effectué à l''instant"; td0.appendChild(f); } }')
     [void]$sb.AppendLine('function fermerTests(){')
     [void]$sb.AppendLine('stopMedia();')
     [void]$sb.AppendLine('if (document.fullscreenElement && document.exitFullscreen) { try { document.exitFullscreen(); } catch(e2) {} }')
-    [void]$sb.AppendLine('modal.style.display = "none"; contenu.innerHTML = "";')
+    [void]$sb.AppendLine('modal.style.display = "none"; contenu.innerHTML = ""; testCourant = null;')
+    [void]$sb.AppendLine('signalerRetourLigne();')
     [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('document.getElementById("modal-fermer").addEventListener("click", fermerTests);')
-    [void]$sb.AppendLine('window.addEventListener("keydown", function(e){ if (e.key === "Escape" && modal.style.display !== "none") { fermerTests(); } }, true);')
-    [void]$sb.AppendLine('var TOUCHES = [];')
-    [void]$sb.AppendLine('TOUCHES.push(["Escape","Échap"],["F1","F1"],["F2","F2"],["F3","F3"],["F4","F4"],["F5","F5"],["F6","F6"],["Digit1","& 1"],["Digit2","é 2"],["Digit3","\" 3"],["Digit4","'' 4"],["Digit5","( 5"],["Digit6","- 6"],["Digit7","è 7"],["Digit8","_ 8"],["Digit9","ç 9"],["Digit0","à 0"],["Minus",") °"],["Equal","= +"],["Backspace","← Retour"]);')
-    [void]$sb.AppendLine('TOUCHES.push(["KeyQ","A"],["KeyW","Z"],["KeyE","E"],["KeyR","R"],["KeyT","T"],["KeyY","Y"],["KeyU","U"],["KeyI","I"],["KeyO","O"],["KeyP","P"],["BracketLeft","^ ¨"],["BracketRight","$ £"]);')
-    [void]$sb.AppendLine('TOUCHES.push(["KeyA","Q"],["KeyS","S"],["KeyD","D"],["KeyF","F"],["KeyG","G"],["KeyH","H"],["KeyJ","J"],["KeyK","K"],["KeyL","L"],["Semicolon","M"],["Quote","ù %"],["Backslash","* µ"]);')
-    [void]$sb.AppendLine('TOUCHES.push(["KeyZ","W"],["KeyX","X"],["KeyC","C"],["KeyV","V"],["KeyB","B"],["KeyN","N"],["Comma",", ?"],["Period","; ."],["Slash",": /"],["IntlBackslash","! §"]);')
-    [void]$sb.AppendLine('TOUCHES.push(["Space","Espace"],["ArrowUp","▲"],["ArrowDown","▼"],["ArrowLeft","◄"],["ArrowRight","►"]);')
+    [void]$sb.AppendLine('window.addEventListener("keydown", function(e){ if (e.key !== "Escape" || modal.style.display === "none") { return; } if (testCourant === "clavier") { var tEsc = Date.now(); if (tEsc - dernierEsc < 450) { dernierEsc = 0; fermerTests(); } else { dernierEsc = tEsc; } } else { fermerTests(); } }, true);')
+    [void]$sb.AppendLine('var LIG_AZ = [')
+    [void]$sb.AppendLine('[["Escape","Échap"],["F1","F1"],["F2","F2"],["F3","F3"],["F4","F4"],["F5","F5"],["F6","F6"],["F7","F7"],["F8","F8"],["F9","F9"],["F10","F10"],["F11","F11"],["F12","F12"]],')
+    [void]$sb.AppendLine('[["Backquote","²"],["Digit1","& 1"],["Digit2","é 2"],["Digit3","\" 3"],["Digit4","'' 4"],["Digit5","( 5"],["Digit6","- 6"],["Digit7","è 7"],["Digit8","_ 8"],["Digit9","ç 9"],["Digit0","à 0"],["Minus",") °"],["Equal","= +"],["Backspace","← Retour","large"]],')
+    [void]$sb.AppendLine('[["Tab","Tab","large"],["KeyQ","A"],["KeyW","Z"],["KeyE","E"],["KeyR","R"],["KeyT","T"],["KeyY","Y"],["KeyU","U"],["KeyI","I"],["KeyO","O"],["KeyP","P"],["BracketLeft","^ ¨"],["BracketRight","$ £"],["Enter","Entrée","large"]],')
+    [void]$sb.AppendLine('[["CapsLock","Verr Maj","large"],["KeyA","Q"],["KeyS","S"],["KeyD","D"],["KeyF","F"],["KeyG","G"],["KeyH","H"],["KeyJ","J"],["KeyK","K"],["KeyL","L"],["Semicolon","M"],["Quote","ù %"],["Backslash","* µ"]],')
+    [void]$sb.AppendLine('[["KeyZ","W"],["KeyX","X"],["KeyC","C"],["KeyV","V"],["KeyB","B"],["KeyN","N"],["Comma",", ?"],["Period","; ."],["Slash",": /"],["IntlBackslash","! §"]],')
+    [void]$sb.AppendLine('[["Space","Espace","espace"],["ArrowUp","▲"],["ArrowDown","▼"],["ArrowLeft","◄"],["ArrowRight","►"]]')
+    [void]$sb.AppendLine('];')
+    [void]$sb.AppendLine('var LIG_QW = [')
+    [void]$sb.AppendLine('LIG_AZ[0],')
+    [void]$sb.AppendLine('[["Backquote","` ~"],["Digit1","1"],["Digit2","2"],["Digit3","3"],["Digit4","4"],["Digit5","5"],["Digit6","6"],["Digit7","7"],["Digit8","8"],["Digit9","9"],["Digit0","0"],["Minus","- _"],["Equal","= +"],["Backspace","← Retour","large"]],')
+    [void]$sb.AppendLine('[["Tab","Tab","large"],["KeyQ","Q"],["KeyW","W"],["KeyE","E"],["KeyR","R"],["KeyT","T"],["KeyY","Y"],["KeyU","U"],["KeyI","I"],["KeyO","O"],["KeyP","P"],["BracketLeft","[ {"],["BracketRight","] }"],["Enter","Entrée","large"]],')
+    [void]$sb.AppendLine('[["CapsLock","Verr Maj","large"],["KeyA","A"],["KeyS","S"],["KeyD","D"],["KeyF","F"],["KeyG","G"],["KeyH","H"],["KeyJ","J"],["KeyK","K"],["KeyL","L"],["Semicolon","; :"],["Quote","'' @"],["Backslash","\\\\ |"]],')
+    [void]$sb.AppendLine('[["KeyZ","Z"],["KeyX","X"],["KeyC","C"],["KeyV","V"],["KeyB","B"],["KeyN","N"],["Comma",", <"],["Period",". >"],["Slash","/ ?"],["IntlBackslash","\\\\ |"]],')
+    [void]$sb.AppendLine('LIG_AZ[5]')
+    [void]$sb.AppendLine('];')
+    [void]$sb.AppendLine('var NUMPAD = [["NumLock","Verr Num"],["NumpadDivide","/"],["NumpadMultiply","*"],["NumpadSubtract","−"],["Numpad7","7"],["Numpad8","8"],["Numpad9","9"],["NumpadAdd","+"],["Numpad4","4"],["Numpad5","5"],["Numpad6","6"],["NumpadEnter","Entrée"],["Numpad1","1"],["Numpad2","2"],["Numpad3","3"],["NumpadDecimal",". Suppr"],["Numpad0","0"]];')
+    [void]$sb.AppendLine('var LAYOUTS = { azerty: LIG_AZ, qwerty: LIG_QW };')
+    [void]$sb.AppendLine('var trouveesClavier = {};')
+    [void]$sb.AppendLine('var kbLayout = "azerty";')
+    [void]$sb.AppendLine('var kbNumpad = false;')
+    [void]$sb.AppendLine('function listeTouchesVisibles(){ var lig = LAYOUTS[kbLayout]; var arr = []; lig.forEach(function(r){ r.forEach(function(t){ arr.push(t); }); }); if (kbNumpad) { NUMPAD.forEach(function(t){ arr.push(t); }); } return arr; }')
     [void]$sb.AppendLine('function testClavier(){')
     [void]$sb.AppendLine('titre.textContent = "Test clavier — appuyez sur chaque touche";')
-    [void]$sb.AppendLine('var total = TOUCHES.length;')
     [void]$sb.AppendLine('var infos = document.createElement("p"); infos.style.color = "#CBD5E1";')
-    [void]$sb.AppendLine('infos.textContent = "Détection sur le code physique de la touche (fiable en AZERTY, y compris touches mortes et symboles). Les flèches, Retour arrière et Espace ne font pas défiler la page.";')
+    [void]$sb.AppendLine('infos.textContent = "Détection sur le code physique de la touche (y compris touches mortes et symboles). Échap : 1 appui = touche testée ; 2 appuis rapides = fermer. La progression est conservée à la fermeture.";')
+    [void]$sb.AppendLine('var ligneHaut = document.createElement("div"); ligneHaut.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px";')
+    [void]$sb.AppendLine('var selLay = document.createElement("select"); selLay.id = "kb-layout"; selLay.style.cssText = "padding:6px 8px;border-radius:8px;border:1px solid #475569;background:#1E293B;color:#F8FAFC";')
+    [void]$sb.AppendLine('[["azerty","AZERTY (disposition physique)"],["qwerty","QWERTY (disposition physique)"]].forEach(function(v){ var o = document.createElement("option"); o.value = v[0]; o.textContent = v[1]; if (kbLayout === v[0]) { o.selected = true; } selLay.appendChild(o); });')
+    [void]$sb.AppendLine('var labNum = document.createElement("label"); labNum.style.cssText = "color:#CBD5E1;font-size:12.5px;display:flex;align-items:center;gap:6px";')
+    [void]$sb.AppendLine('var chkNum = document.createElement("input"); chkNum.type = "checkbox"; chkNum.id = "kb-numpad"; chkNum.checked = kbNumpad;')
+    [void]$sb.AppendLine('labNum.appendChild(chkNum); labNum.appendChild(document.createTextNode("Afficher le pavé numérique"));')
+    [void]$sb.AppendLine('var btnReset = document.createElement("button"); btnReset.type = "button"; btnReset.id = "kb-reset"; btnReset.textContent = "Réinitialiser"; btnReset.style.cssText = "padding:6px 12px;border-radius:8px;border:0;background:#475569;color:#fff;font-weight:700;cursor:pointer";')
+    [void]$sb.AppendLine('ligneHaut.appendChild(selLay); ligneHaut.appendChild(labNum); ligneHaut.appendChild(btnReset);')
     [void]$sb.AppendLine('var cpt = document.createElement("p"); cpt.id = "kb-compteur"; cpt.style.fontWeight = "700"; cpt.style.color = "#10B981";')
-    [void]$sb.AppendLine('cpt.textContent = "0 / " + total + " touches détectées";')
-    [void]$sb.AppendLine('var grille = document.createElement("div"); grille.style.cssText = "display:flex;flex-wrap:wrap;gap:6px";')
-    [void]$sb.AppendLine('var trouvees = {};')
-    [void]$sb.AppendLine('TOUCHES.forEach(function(t){')
-    [void]$sb.AppendLine('var el = document.createElement("div"); el.setAttribute("data-code", t[0]); el.textContent = t[1];')
-    [void]$sb.AppendLine('el.style.cssText = "padding:8px 10px;border-radius:8px;background:#1E293B;border:1px solid #475569;font-size:12px;color:#F8FAFC";')
-    [void]$sb.AppendLine('grille.appendChild(el);')
-    [void]$sb.AppendLine('});')
-    [void]$sb.AppendLine('contenu.appendChild(infos); contenu.appendChild(cpt); contenu.appendChild(grille);')
+    [void]$sb.AppendLine('var grille = document.createElement("div"); grille.id = "kb-grille";')
+    [void]$sb.AppendLine('function majCompteur(){ var vis = listeTouchesVisibles(); var vus = 0; vis.forEach(function(t){ if (trouveesClavier[t[0]]) { vus++; } }); cpt.textContent = vus + " / " + vis.length + " touches détectées"; }')
+    [void]$sb.AppendLine('function rendreGrille(){ grille.innerHTML = ""; LAYOUTS[kbLayout].forEach(function(ligne){ var r = document.createElement("div"); r.className = "kb-row"; ligne.forEach(function(t){ var el = document.createElement("div"); el.className = "kb-touche" + (t[2] === "large" ? " large" : (t[2] === "espace" ? " espace" : "")); el.setAttribute("data-code", t[0]); el.textContent = t[1]; if (trouveesClavier[t[0]]) { el.classList.add("vue"); } r.appendChild(el); }); grille.appendChild(r); }); if (kbNumpad) { var rn = document.createElement("div"); rn.className = "kb-numpad"; NUMPAD.forEach(function(t){ var el = document.createElement("div"); el.className = "kb-touche"; el.setAttribute("data-code", t[0]); el.textContent = t[1]; if (trouveesClavier[t[0]]) { el.classList.add("vue"); } rn.appendChild(el); }); grille.appendChild(rn); } majCompteur(); }')
+    [void]$sb.AppendLine('selLay.addEventListener("change", function(){ kbLayout = selLay.value; rendreGrille(); });')
+    [void]$sb.AppendLine('chkNum.addEventListener("change", function(){ kbNumpad = chkNum.checked; rendreGrille(); });')
+    [void]$sb.AppendLine('btnReset.addEventListener("click", function(){ trouveesClavier = {}; rendreGrille(); });')
+    [void]$sb.AppendLine('contenu.appendChild(infos); contenu.appendChild(ligneHaut); contenu.appendChild(cpt); contenu.appendChild(grille);')
+    [void]$sb.AppendLine('rendreGrille();')
     [void]$sb.AppendLine('gestClavier = function(e){')
-    [void]$sb.AppendLine('if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Backspace","Space"].indexOf(e.code) !== -1) { e.preventDefault(); }')
-    [void]$sb.AppendLine('trouvees[e.code] = true;')
+    [void]$sb.AppendLine('if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Backspace","Space","Tab"].indexOf(e.code) !== -1) { e.preventDefault(); }')
+    [void]$sb.AppendLine('trouveesClavier[e.code] = true;')
     [void]$sb.AppendLine('var el = grille.querySelector("[data-code=\"" + e.code + "\"]");')
-    [void]$sb.AppendLine('if (el) { el.style.background = "#10B981"; el.style.color = "#0F172A"; el.style.fontWeight = "700"; }')
-    [void]$sb.AppendLine('cpt.textContent = Object.keys(trouvees).length + " / " + total + " touches détectées";')
+    [void]$sb.AppendLine('if (el) { el.classList.add("vue"); }')
+    [void]$sb.AppendLine('majCompteur();')
     [void]$sb.AppendLine('};')
     [void]$sb.AppendLine('window.addEventListener("keydown", gestClavier, true);')
     [void]$sb.AppendLine('}')
@@ -2448,6 +2487,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('function ouvrirTest(type){')
     [void]$sb.AppendLine('stopMedia();')
+    [void]$sb.AppendLine('testCourant = type;')
     [void]$sb.AppendLine('modal.style.display = "block"; contenu.innerHTML = "";')
     [void]$sb.AppendLine('if (type === "clavier") { testClavier(); }')
     [void]$sb.AppendLine('else if (type === "ecran") { testEcran(); }')
@@ -2458,6 +2498,9 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('}')
     [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll("[data-open-test]"), function(btn){')
     [void]$sb.AppendLine('btn.addEventListener("click", function(){ ouvrirTest(btn.getAttribute("data-open-test")); });')
+    [void]$sb.AppendLine('});')
+    [void]$sb.AppendLine('Array.prototype.forEach.call(document.querySelectorAll(".test-ligne"), function(btn){')
+    [void]$sb.AppendLine('btn.addEventListener("click", function(){ ligneOuverte = parseInt(btn.getAttribute("data-ligne"), 10); if (isNaN(ligneOuverte)) { ligneOuverte = null; } ouvrirTest(btn.getAttribute("data-test")); });')
     [void]$sb.AppendLine('});')
     [void]$sb.AppendLine('})();')
     [void]$sb.AppendLine('</script>')
@@ -2741,6 +2784,32 @@ function Show-GestionLicence {
         }
     })
     $ligneActiver.AddChild($btnActiver)
+    $btnRecu = New-Object System.Windows.Controls.Button
+    $btnRecu.Content = 'Exporter le reçu de licence'
+    $btnRecu.Width = 190
+    $btnRecu.Height = 28
+    $btnRecu.Margin = '10,0,0,0'
+    $btnRecu.Add_Click({
+        $qRecu = Get-QuotaRapport
+        if (-not $qRecu.Licence) { $retour.Text = "Aucune licence active : activez d'abord un jeton reçu après paiement."; return }
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.FileName = 'Recu_licence_AchatPC.txt'
+        $dlg.Filter = 'Fichier texte (*.txt)|*.txt'
+        if ($dlg.ShowDialog()) {
+            $lignesRecu = @(
+                'Reçu de licence — AchatPC',
+                ('Licence : {0}' -f $qRecu.Licence.Id),
+                ('Titulaire : {0}' -f $qRecu.Licence.Nom),
+                ('Crédits de rapports en marque blanche : {0}' -f $qRecu.Licence.Credits),
+                ('Émise le : {0}' -f $qRecu.Licence.Emis),
+                ('Machine (empreinte) : {0}' -f (Get-EmpreinteMachine)),
+                ('Reçu généré le : {0}' -f (Get-Date -Format 'dd/MM/yyyy HH:mm'))
+            )
+            try { Set-Content -LiteralPath $dlg.FileName -Value $lignesRecu -Encoding UTF8; $retour.Text = 'Reçu enregistré : ' + $dlg.FileName }
+            catch { $retour.Text = 'Impossible d''enregistrer le reçu : ' + $_.Exception.Message }
+        }
+    })
+    $ligneActiver.AddChild($btnRecu)
     $ligneActiver.AddChild($retour)
     $panneau.AddChild($ligneActiver)
 

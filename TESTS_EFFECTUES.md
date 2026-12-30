@@ -4,6 +4,37 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
+## Version 3.5.0 — terrain : déduplication, devise explicite, tests par ligne, clavier physique
+
+1. **Déduplication par clé de domaine** (`battery`, `storage`, `display`, `keyboard`, `touchpad`,
+   `audio`, `mic`, `webcam`, `chassis`, `hinges`, `thermal`, `ports`, `network`, `security`) :
+   l'import des réparations et les colonnes du bilan fusionnent les défauts venant de plusieurs
+   sources (scan auto + inspection physique) en **une seule ligne** par composant, avec la
+   **gravité la plus élevée** et un badge **« Sources : Auto + Physique »** ; un coût saisi
+   manuellement n'est **jamais écrasé** par un ré-import ; le repli « Réparation à préciser »
+   ne s'ajoute plus à chaque ré-import (bug détecté par le test S19a puis corrigé).
+2. **Devise explicite** : changer de devise affiche une confirmation (« garder les chiffres /
+   annuler ») — aucun changement silencieux ; si la devise n'est pas l'euro et qu'aucune
+   référence manuelle n'est saisie, la valeur auto est explicitement marquée « base calculée en €,
+   saisissez votre référence locale ». FCFA sans décimales, autres devises à 2 décimales.
+3. **Bouton « ▶ Tester » dans chaque ligne d'inspection concernée** (écran, clavier, pavé tactile,
+   audio, micro, webcam) : plus besoin de descendre à la barre d'outils ; à la fermeture du test,
+   retour automatique à la ligne (défilement + **focus sur le curseur 1–5**) et badge
+   **« ✔ Test effectué à l'instant »** sans effacer la note saisie.
+4. **Clavier physique en rangées fidèles** : Échap/F1–F12, chiffres, AZERTYUIOP + Entrée,
+   QSDFGHJKLM + Verr Maj, WXCVBN, espace + flèches en T inversé ; **sélecteur AZERTY/QWERTY**
+   (disposition physique, pas les caractères) ; **case « Afficher le pavé numérique »** (17 touches
+   Numpad détectées via `e.code`) ; bouton **Réinitialiser** ; progression **conservée** à la
+   fermeture et restituée à la réouverture.
+5. **Règle Échap sécurisée** : dans le test clavier, **1 appui sur Échap = touche testée (verte)** ;
+   **2 appuis rapides (< 450 ms)** ou le bouton Fermer ferment la modale. Pour les autres tests,
+   Échap ferme directement comme avant.
+6. **Licence (Lot D)** : l'activation à 1 champ + statut lisible existait (v3.1.0) ; ajout du
+   bouton **« Exporter le reçu de licence »** (fichier .txt : licence, titulaire, crédits, émise
+   le, empreinte machine, date du reçu).
+7. **Vérification automatisée** : 9 nouveaux scénarios jsdom (S19a–i) + S16f/S18e/S18f adaptés —
+   harnais 60/60 PASS, validation 16/16 PASS.
+
 ## Version 3.4.0 — bilan retravaillé et module financier multi-profils
 
 1. **Badge PROVISOIRE/FINAL** sur le bilan : affiche « PROVISOIRE (X/13) » tant que l'inspection
