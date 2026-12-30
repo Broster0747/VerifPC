@@ -269,6 +269,39 @@ let valeurBase = NaN;
   check("S15  aucune alerte vide dans le rapport", vides.length === 0, vides.length + " alerte(s) vide(s)");
 }
 
+// S16 — tests interactifs intégrés (barre, modale, clavier AZERTY sur e.code)
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  const boutons = doc.querySelectorAll("[data-open-test]");
+  const modal = doc.getElementById("modal-test");
+  check("S16a  barre de 6 tests interactifs présente", boutons.length === 6, "trouvés : " + boutons.length);
+  check("S16b  modale des tests cachée au chargement", !!modal && modal.style.display === "none",
+    modal ? modal.style.display : "absente");
+
+  const btnClavier = doc.querySelector('[data-open-test="clavier"]');
+  btnClavier.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+  const compteur = doc.getElementById("kb-compteur");
+  check("S16c  ouverture du test clavier (modale visible)", modal.style.display === "block", modal.style.display);
+  check("S16d  compteur clavier initial 0 / N", !!compteur && /^0 \/ \d+ touches détectées$/.test(compteur.textContent),
+    compteur ? compteur.textContent : "absent");
+
+  const evBack = new dom.window.KeyboardEvent("keydown", { code: "Backspace", key: "Backspace", bubbles: true });
+  dom.window.dispatchEvent(evBack);
+  const apres1 = compteur.textContent;
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { code: "Backspace", key: "Backspace", bubbles: true }));
+  check("S16e  touche Backspace détectée via e.code (comptée une seule fois)", /^1 \/ \d+/.test(apres1) && /^1 \/ \d+/.test(compteur.textContent),
+    apres1 + " puis " + compteur.textContent);
+
+  const evEsc = new dom.window.KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true });
+  dom.window.dispatchEvent(evEsc);
+  check("S16f  fermeture de la modale par Échap", modal.style.display === "none", modal.style.display);
+
+  const srcOk = ["IntlBackslash", "BracketLeft", "ArrowUp", "e.code", "preventDefault", "getUserMedia", "createStereoPanner"]
+    .every((s) => html.indexOf(s) !== -1);
+  check("S16g  codes physiques AZERTY + media présents dans la source", srcOk);
+}
+
 // ------------------------------------------------------------------ bilan
 
 console.log("");

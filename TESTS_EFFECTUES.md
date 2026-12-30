@@ -4,6 +4,28 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
+## Version 3.3.0 — tests interactifs dans le rapport HTML
+
+1. **Barre « Tests interactifs »** en bas du rapport : 6 boutons (clavier, écran, pavé tactile,
+   audio, micro, webcam) ouvrant une modale plein écran autonome (aucun serveur, aucun accès réseau).
+2. **Test clavier corrigé** : détection sur le **code physique** de la touche (`e.code`) et non plus
+   sur le caractère produit — les touches mortes AZERTY (`^ ¨`), les symboles (`! §`, `* µ`, `ù %`),
+   `Retour arrière` et les flèches sont désormais détectées. Compteur « X / N touches détectées » ;
+   flèches, Retour arrière et Espace neutralisés (`preventDefault`) pour ne pas faire défiler la page.
+3. **Test écran** : séquence blanc → noir → rouge → vert → bleu → gris → damier (canvas) + plein écran.
+4. **Test pavé tactile** : tracé au glisser + compteurs clic gauche / clic droit (contextmenu neutralisé) / molette.
+5. **Test audio** : tonalité 520 Hz sur canaux gauche / centre / droite via Web Audio + StereoPannerNode
+   (avec repli GainNode si StereoPanner absent).
+6. **Micro et webcam** : `getUserMedia` avec vumètre en direct (analyser) et aperçu vidéo ; aucun flux
+   conservé, arrêt des pistes à la fermeture ; message clair si l'accès est refusé ou indisponible
+   (certains navigateurs bloquent caméra/micro pour un fichier local).
+7. **Nettoyage garanti** : Échap ou bouton Fermer arrête les flux média, retire les écouteurs clavier,
+   quitte le plein écran et vide la modale.
+8. **Vérification automatisée** : 7 nouveaux scénarios jsdom (S16a–g) — 6 boutons présents, modale
+   cachée au chargement, ouverture du test clavier, compteur initial 0/N, détection `e.code` de
+   Backspace comptée une seule fois, fermeture par Échap, présence des codes AZERTY (IntlBackslash,
+   BracketLeft, flèches) et des API media dans la source. Harnais complet : 36/36 PASS.
+
 ## Version 3.2.0 — S.M.A.R.T. (smartctl) et corrections de stabilité
 
 1. **Tests unitaires S.M.A.R.T.** (`tests/test_smart.ps1`, 28/28 PASS) : règles de notation vérifiées

@@ -39,6 +39,9 @@ NOUVEAUTES v3
 - Avis IA facultatif (bouton dedie, n'utilise Internet QUE sur
   votre clic, avec votre cle API gratuite personnelle).
 - Estimation de valeur et prix conseille avec reparations.
+- Tests interactifs dans le rapport : clavier, ecran,
+  audio, micro, webcam, pave tactile (bouton vert par
+  touche pressee, plein ecran, vumetre).
 
 IMPORTANT
 - Aucune installation, aucun acces Internet, aucun droit

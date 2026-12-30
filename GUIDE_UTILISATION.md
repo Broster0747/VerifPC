@@ -173,7 +173,28 @@ Ce qui change quand smartctl est présent :
 Si un disque résiste à la lecture (contrôleur RAID/USB), il passe proprement en « Indisponible »
 après 10 secondes maximum — l'outil ne se bloque jamais.
 
-## 9. Fichiers du dossier
+## 9. Tests interactifs dans le rapport (clavier, écran, audio…)
+
+En bas du rapport HTML, une barre **Tests interactifs** permet de vérifier certains composants
+directement dans le navigateur, pendant ou après l'inspection :
+
+| Test | Ce qu'il fait |
+|---|---|
+| ⌨ **Test clavier** | Grille AZERTY complète : chaque touche physique pressée passe au **vert** (détection sur le code physique de la touche, fiable pour les touches mortes `^ ¨`, les symboles `! §`, `* µ`, `ù %` et les flèches). Compteur « X / N touches détectées ». |
+| 🖥 **Test écran** | Enchaînement blanc → noir → rouge → vert → bleu → gris → **damier** au clic, pour repérer pixels morts, taches et fuites de lumière. Bouton **Plein écran**. |
+| 🖱 **Test pavé tactile** | Zone de tracé + compteurs de clics gauche, clic droit et molette. |
+| 🔊 **Test audio** | Tonalité côté **gauche**, **centre**, **droite** : repère un haut-parleur muet ou grésillant. |
+| 🎙 **Test micro** | Vumètre en direct (aucun enregistrement conservé). |
+| 📷 **Test webcam** | Aperçu vidéo en direct (la caméra est libérée à la fermeture). |
+
+À savoir :
+- **Échap** ou le bouton rouge ferme la fenêtre de test et arrête caméra/micro.
+- Le micro et la webcam nécessitent l'autorisation du navigateur ; certains navigateurs les
+  refusent pour un fichier local — dans ce cas un message clair s'affiche.
+- Un test réussi ici **valide le composant** : pas besoin de le refaire ailleurs.
+- La barre n'apparaît pas à l'impression.
+
+## 10. Fichiers du dossier
 
 | Fichier | Rôle |
 |---|---|
