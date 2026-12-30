@@ -150,7 +150,30 @@ Le compteur est lié à l'empreinte de la machine (les 5 rapports gratuits sont 
 Tarifs indicatifs (Afrique de l'Ouest) : carnet 10 = 5 000 FCFA · carnet 25 = 10 000 FCFA · carnet 50 = 17 500 FCFA.
 Contact : votre revendeur AchatPC habituel.
 
-## 8. Fichiers du dossier
+## 8. Santé S.M.A.R.T. des disques (optionnel, façon CrystalDiskInfo)
+
+AchatPC peut lire la **santé réelle des disques** (secteurs défectueux, usure SSD, température, heures
+d'utilisation) via l'outil libre `smartctl` (smartmontools). Sans lui, l'outil utilise les informations
+de Windows — déjà utiles, mais moins détaillées.
+
+**Installation (une fois, par le vendeur)** :
+1. Téléchargez smartmontools pour Windows (smartmontools.org) ou récupérez `smartctl.exe`.
+2. Créez un sous-dossier `tools\smartctl\` à côté de `AchatPC.ps1` et copiez `smartctl.exe` dedans.
+3. Relancez AchatPC **en administrateur** (bouton dédié) : la lecture S.M.A.R.T. bas niveau exige ces droits.
+
+Ce qui change quand smartctl est présent :
+- Le contrôle **Stockage** affiche la santé de chaque disque et le rapport HTML gagne des **cartes
+  façon CrystalDiskInfo** : pastille d'état (Correct / Prudence / Mauvais), température, heures
+  d'usage, allumages, usure/secteurs défectueux, et les attributs S.M.A.R.T. bruts dépliables.
+- Alertes automatiques : secteurs réalloués, secteurs en attente ou incorrigibles, usure NVMe,
+  blocs de réserve NVMe, température (HDD dès 50 °C, NVMe dès 55 °C), heures > 15 000 h.
+- **Règle anti-masquage** : un seul disque en échec dégrade l'état général du PC.
+- Les numéros de série restent masqués par défaut dans les rapports.
+
+Si un disque résiste à la lecture (contrôleur RAID/USB), il passe proprement en « Indisponible »
+après 10 secondes maximum — l'outil ne se bloque jamais.
+
+## 9. Fichiers du dossier
 
 | Fichier | Rôle |
 |---|---|

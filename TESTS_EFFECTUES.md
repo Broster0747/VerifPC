@@ -4,6 +4,29 @@ L'outil a été développé dans un environnement Linux qui **ne dispose pas de 
 graphique WPF**. La compilation d'un `.exe` Windows n'y était pas possible ; l'outil est donc fourni en
 script PowerShell 5.1 + lanceur, technologie disponible d'origine sur Windows 10 et 11.
 
+## Version 3.2.0 — S.M.A.R.T. (smartctl) et corrections de stabilité
+
+1. **Tests unitaires S.M.A.R.T.** (`tests/test_smart.ps1`, 28/28 PASS) : règles de notation vérifiées
+   sur JSON synthétiques — réalloués 12 → Échec / 2 → Surveiller ; en attente 6 → Échec / 2 → Surveiller ;
+   incorrigibles ≥ 1 → Échec ; usure NVMe 95 % → Échec / 75 % → Surveiller ; blocs de réserve 8 % → Échec /
+   15 % → Surveiller ; températures (NVMe 62 → Surveiller, 72 → Échec ; HDD 52 → Surveiller, 62 → Échec) ;
+   auto-diagnostic échoué → Échec ; 16 000 h → Surveiller ; cumuls d'alertes.
+2. **Invocation du binaire testée avec un faux smartctl** : scan `--scan -j` parsé, détail `-a -j` parsé,
+   **délai dépassé** (processus tué après 1 s contre un sommeil de 5 s, retour propre),
+   sortie non-JSON → retour propre + journalisation, smartctl absent → `Disponible = false` sans plantage.
+3. **Synthèse complète** avec faux smartctl à 2 disques (SATA + NVMe) : modèles lus, statuts agrégés,
+   attributs bruts collectés, **numéros de série masqués** (vérifié via `Expand-Texte`).
+4. **Rapport HTML** : cartes disque façon CrystalDiskInfo (pastille d'état, 4 compteurs : température,
+   heures, allumages, usure/secteurs ; attributs bruts dépliables) — vérifiées par le harnais jsdom
+   (scénarios S14a–d) sur le rapport AutoTest qui inclut 2 disques de démonstration.
+5. **Stabilité** : alertes vides filtrées à la source (`New-Resultat` — plus jamais d'alerte « Réseau : »
+   vide, vérifié par scénario S15 du harnais) ; lecture du journal d'événements avec try/catch
+   **par événement** (un événement malformé n'interrompt plus le contrôle) ; nom de fournisseur
+   d'événement sanitisé (accolades) ; alerte d'espace disque étendue à **tous les volumes fixes**
+   (> 90 % plein, seuil 10 % libre) et non plus seulement C:.
+6. **Version unifiée** : une seule source `$script:VersionOutil` (titre fenêtre, TXT, HTML) — vérifié
+   par l'audit statique (aucune version codée en dur ailleurs).
+
 ## Version 3.1.0 — licences, crédits et marque blanche
 
 1. **Tests unitaires licences** (`tests/test_licences.ps1`, exécutés : 14/14 PASS) : jeton valide activé ;

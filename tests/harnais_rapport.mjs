@@ -247,6 +247,28 @@ let valeurBase = NaN;
     bande ? bande.textContent.slice(0, 60) : "absente");
 }
 
+// S14 — cartes S.M.A.R.T. façon CrystalDiskInfo (démo AutoTest)
+{
+  const dom = chargerRapport(html);
+  const doc = dom.window.document;
+  const cartes = doc.querySelectorAll(".smart-mesures");
+  const mesures = doc.querySelectorAll(".smart-mesure");
+  const nvmeTemp = Array.from(mesures).some((m) => m.textContent.indexOf("60 °C") !== -1);
+  const bruts = doc.body.textContent.indexOf("attributs S.M.A.R.T. bruts") !== -1;
+  check("S14a  cartes S.M.A.R.T. présentes (2 disques)", cartes.length === 2, "trouvées : " + cartes.length);
+  check("S14b  4 compteurs par disque", mesures.length >= 8, "trouvées : " + mesures.length);
+  check("S14c  température NVMe 60 °C affichée", nvmeTemp);
+  check("S14d  attributs bruts dépliables", bruts);
+}
+
+// S15 — alertes vides jamais affichées (filtre central)
+{
+  const dom = chargerRapport(html);
+  const alertes = Array.from(dom.window.document.querySelectorAll(".alerte"));
+  const vides = alertes.filter((a) => a.textContent.replace("Alerte :", "").trim().length === 0);
+  check("S15  aucune alerte vide dans le rapport", vides.length === 0, vides.length + " alerte(s) vide(s)");
+}
+
 // ------------------------------------------------------------------ bilan
 
 console.log("");

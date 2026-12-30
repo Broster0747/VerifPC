@@ -21,7 +21,7 @@ param(
     [string]$RapportChemin
 )
 
-$script:VersionOutil    = '3.1.0'
+$script:VersionOutil    = '3.2.0'
 $script:Journal         = New-Object System.Collections.Generic.List[string]
 $script:MasquerSeries   = $true
 $script:DernierRapport  = $null
@@ -82,7 +82,7 @@ function New-Resultat {
         Statut  = $Statut
         Resume  = $Resume
         Texte   = $Texte
-        Alertes = @($Alertes)
+        Alertes = @($Alertes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     }
 }
 
@@ -640,6 +640,217 @@ function Get-ControleMemoire {
     return (New-Resultat -Nom 'Mémoire vive (RAM)' -Statut $statut -Resume $resume -Texte ($lignes -join "`n") -Alertes $alertes)
 }
 
+# ------------------------------------------------- S.M.A.R.T. (smartctl) -----
+# Lecture S.M.A.R.T. bas niveau façon CrystalDiskInfo via smartctl.exe
+# (smartmontools, GPLv2). Le binaire n'est PAS embarqué dans le dépôt : le
+# placer dans tools/smartctl/smartctl.exe à côté de AchatPC.ps1 (ou dans le
+# PATH). Sans smartctl, l'outil continue avec les informations Windows ; avec
+# smartctl mais sans droits administrateur, un bandeau le signale.
+$script:SmartDonnees     = @()
+$script:SmartctlCheminTest = $null
+
+function Get-SmartctlChemin {
+    if ($script:SmartctlCheminTest) { return $script:SmartctlCheminTest }
+    if ($script:CheminScript) {
+        $local = Join-Path (Split-Path -Parent $script:CheminScript) 'tools/smartctl/smartctl.exe'
+        if (Test-Path -LiteralPath $local) { return $local }
+    }
+    try { $cmd = Get-Command 'smartctl.exe' -ErrorAction Stop; return $cmd.Source } catch { }
+    try { $cmd = Get-Command 'smartctl' -ErrorAction Stop; return $cmd.Source } catch { }
+    return $null
+}
+
+function Invoke-SmartctlJson {
+    param([string]$CheminSmartctl, [string[]]$ArgumentsSmartctl, [int]$DelaiSec = 10)
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $CheminSmartctl
+        $parties = @($ArgumentsSmartctl | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
+        $psi.Arguments = ($parties -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $tache = $proc.StandardOutput.ReadToEndAsync()
+        if (-not $proc.WaitForExit($DelaiSec * 1000)) {
+            try { $proc.Kill() } catch { }
+            Write-Journal -Source 'S.M.A.R.T.' -Message ('délai dépassé (' + $DelaiSec + ' s) : ' + ($ArgumentsSmartctl -join ' '))
+            return $null
+        }
+        $sortie = $tache.Result
+        if ([string]::IsNullOrWhiteSpace($sortie)) { return $null }
+        return ($sortie | ConvertFrom-Json)
+    } catch {
+        Write-Journal -Source 'S.M.A.R.T.' -Message $_.Exception.Message
+        return $null
+    }
+}
+
+function Get-ValeurSmartBrute {
+    param($Attribut)
+    if ($null -eq $Attribut) { return $null }
+    try {
+        if ($null -ne $Attribut.raw -and $null -ne $Attribut.raw.value) { return [long]$Attribut.raw.value }
+        if ($null -ne $Attribut.raw -and $Attribut.raw -is [int] -or $Attribut.raw -is [long]) { return [long]$Attribut.raw }
+    } catch { }
+    return $null
+}
+
+function Get-EvaluationSmart {
+    param($Json)
+    $cles = @()
+    $alertes = @()
+    $estNvme = ($null -ne $Json.nvme_smart_health_information_log) -or (([string]$Json.device.type) -eq 'nvme')
+
+    if ($null -ne $Json.smart_status -and $null -ne $Json.smart_status.passed) {
+        if ($Json.smart_status.passed) { $cles += 'Reussi' }
+        else {
+            $cles += 'Echec'
+            $alertes += 'Santé S.M.A.R.T. : le disque déclare lui-même une défaillance (auto-diagnostic échoué). Gravité : maximale. À faire : ne pas acheter tel quel ou exiger le remplacement du disque.'
+        }
+    } else {
+        $cles += 'Indisponible'
+    }
+
+    $temp = $null
+    if ($Json.temperature -and $null -ne $Json.temperature.current) { $temp = [int]$Json.temperature.current }
+
+    $usureTxt = '—'
+    $log = $Json.nvme_smart_health_information_log
+    if ($estNvme -and $log) {
+        if ($null -ne $log.percentage_used) {
+            $usure = [int]$log.percentage_used
+            $usureTxt = ('usure : {0} % utilisée' -f $usure)
+            if ($usure -ge 90) {
+                $cles += 'Echec'
+                $alertes += ('Usure du SSD NVMe : {0} % utilisé (critique à partir de 90 %). Gravité : élevée. À faire : refuser l''achat ou exiger le remplacement du disque.' -f $usure)
+            } elseif ($usure -ge 70) {
+                $cles += 'Surveiller'
+                $alertes += ('Usure du SSD NVMe : {0} % utilisé. Gravité : moyenne. À faire : négocier le prix et prévoir le remplacement à terme.' -f $usure)
+            }
+        }
+        if ($null -ne $log.available_spare) {
+            $spare = [int]$log.available_spare
+            if ($spare -lt 10) {
+                $cles += 'Echec'
+                $alertes += ('Blocs de réserve du SSD NVMe presque épuisés ({0} % restants, seuil 10 %) : risque de perte de données. Gravité : maximale.' -f $spare)
+            } elseif ($spare -lt 20) {
+                $cles += 'Surveiller'
+                $alertes += ('Blocs de réserve du SSD NVMe faibles ({0} % restants). Gravité : moyenne.' -f $spare)
+            }
+        }
+        if ($null -ne $temp -and $temp -ge 70) {
+            $cles += 'Echec'
+            $alertes += ('Température du SSD NVMe : {0} °C (critique à partir de 70 °C). Gravité : élevée. À faire : vérifier la ventilation et observer le PC en usage.' -f $temp)
+        } elseif ($null -ne $temp -and $temp -ge 55) {
+            $cles += 'Surveiller'
+            $alertes += ('Température du SSD NVMe : {0} °C (surveillance dès 55 °C). Gravité : moyenne. À faire : vérifier que le ventilateur tourne et tester le PC en charge.' -f $temp)
+        }
+    }
+
+    if (-not $estNvme) {
+        $table = @()
+        if ($Json.ata_smart_attributes -and $Json.ata_smart_attributes.table) { $table = @($Json.ata_smart_attributes.table) }
+        $attr5   = $table | Where-Object { $_.id -eq 5 }   | Select-Object -First 1
+        $attr197 = $table | Where-Object { $_.id -eq 197 } | Select-Object -First 1
+        $attr198 = $table | Where-Object { $_.id -eq 198 } | Select-Object -First 1
+        $realloc = Get-ValeurSmartBrute $attr5
+        $attente = Get-ValeurSmartBrute $attr197
+        $incorr  = Get-ValeurSmartBrute $attr198
+        if ($null -ne $realloc) {
+            $usureTxt = ('secteurs réalloués : {0}' -f $realloc)
+            if ($realloc -ge 10) {
+                $cles += 'Echec'
+                $alertes += ('Secteurs réalloués du disque : {0} (critique à partir de 10) : le disque remplace déjà des zones défectueuses. Gravité : élevée. À faire : refuser l''achat ou exiger le remplacement.' -f $realloc)
+            } elseif ($realloc -ge 1) {
+                $cles += 'Surveiller'
+                $alertes += ('Secteurs réalloués du disque : {0}. Gravité : moyenne. À faire : tester le disque en copiant de gros fichiers et négocier le prix.' -f $realloc)
+            }
+        }
+        if ($null -ne $attente) {
+            if ($attente -ge 5) {
+                $cles += 'Echec'
+                $alertes += ('Secteurs en attente de réallocation : {0} (critique à partir de 5) : zones instables détectées. Gravité : élevée.' -f $attente)
+            } elseif ($attente -ge 1) {
+                $cles += 'Surveiller'
+                $alertes += ('Secteurs en attente de réallocation : {0}. Gravité : moyenne. À faire : sauvegarder et tester le disque avant achat.' -f $attente)
+            }
+        }
+        if ($null -ne $incorr -and $incorr -ge 1) {
+            $cles += 'Echec'
+            $alertes += ('Secteurs incorrigibles : {0} (tout valeur ≥ 1 est critique) : données déjà perdues sur ces zones. Gravité : maximale.' -f $incorr)
+        }
+    }
+
+    if ($null -ne $temp -and -not $estNvme) {
+        if ($temp -ge 60) {
+            $cles += 'Echec'
+            $alertes += ('Température du disque : {0} °C (critique à partir de 60 °C pour un disque mécanique). Gravité : élevée. À faire : vérifier la ventilation.' -f $temp)
+        } elseif ($temp -ge 50) {
+            $cles += 'Surveiller'
+            $alertes += ('Température du disque : {0} °C (surveillance dès 50 °C pour un disque mécanique). Gravité : moyenne.' -f $temp)
+        }
+    }
+
+    $heures = $null
+    if ($Json.power_on_time -and $null -ne $Json.power_on_time.hours) { $heures = [long]$Json.power_on_time.hours }
+    if ($null -ne $heures -and $heures -gt 15000) {
+        $cles += 'Surveiller'
+        $alertes += ('Heures de fonctionnement élevées : {0} h (plus de 15 000 h) : usure mécanique ou électronique avancée. Gravité : moyenne. À faire : croiser avec l''âge annoncé par le vendeur.' -f $heures)
+    }
+    $allumages = $null
+    if ($null -ne $Json.power_cycle_count) { $allumages = [long]$Json.power_cycle_count }
+
+    $statut = if ($cles.Count -gt 0) { Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique) } else { 'Indisponible' }
+    return @{
+        Statut     = $statut
+        Alertes    = @($alertes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        Temperature = $temp
+        Heures     = $heures
+        Allumages  = $allumages
+        UsureTxt   = $usureTxt
+        EstNvme    = [bool]$estNvme
+    }
+}
+
+function Get-SmartSynthese {
+    $chemin = Get-SmartctlChemin
+    if (-not $chemin) { return @{ Disponible = $false } }
+    $scan = Invoke-SmartctlJson -CheminSmartctl $chemin -ArgumentsSmartctl @('--scan', '-j') -DelaiSec 10
+    $peripheriques = @()
+    if ($scan -and $scan.devices) { $peripheriques = @($scan.devices) }
+    $disques = @()
+    $refus = $false
+    foreach ($dev in $peripheriques) {
+        $nom = if ($dev.name) { [string]$dev.name } else { '?' }
+        $json = Invoke-SmartctlJson -CheminSmartctl $chemin -ArgumentsSmartctl @('-a', '-j', $nom) -DelaiSec 10
+        if (-not $json) {
+            $disques += @{ Peripherique = $nom; Modele = $nom; Statut = 'Indisponible'; Temperature = $null; Heures = $null; Allumages = $null; UsureTxt = '—'; EstNvme = $false; Alertes = @(); Bruts = '' }
+            $refus = $true
+            continue
+        }
+        $eval = Get-EvaluationSmart -Json $json
+        $eval.Peripherique = $nom
+        $eval.Modele = if ($json.model_name) { [string]$json.model_name } elseif ($json.device.model_name) { [string]$json.device.model_name } else { $nom }
+        $eval.Serie = if ($json.serial_number) { '{SERIE:' + [string]$json.serial_number + '}' } else { '' }
+        $bruts = New-Object System.Collections.Generic.List[string]
+        if ($json.ata_smart_attributes -and $json.ata_smart_attributes.table) {
+            foreach ($a in @($json.ata_smart_attributes.table)) {
+                try {
+                    $bruts.Add(('{0}  {1}  actuel {2}  pire {3}  seuil {4}  brut {5}' -f $a.id, ([string]$a.name).Trim(), $a.value, $a.worst, $a.thresh, $(if ($a.raw -and $null -ne $a.raw.value) { $a.raw.value } else { $a.raw })))
+                } catch { }
+            }
+        } elseif ($json.nvme_smart_health_information_log) {
+            $json.nvme_smart_health_information_log.PSObject.Properties | ForEach-Object { $bruts.Add(($_.Name + ' : ' + $_.Value)) }
+        }
+        if ($json.user_access -and ([string]$json.user_access).ToLower() -eq 'root') { $refus = $true }
+        $eval.Bruts = ($bruts -join "`n")
+        $disques += $eval
+    }
+    return @{ Disponible = $true; Disques = @($disques); RefusDroits = $refus }
+}
+
 function Get-ControleStockage {
     $disques  = @(Get-CimSafe "SELECT Index, Model, Size, InterfaceType, MediaType, SerialNumber FROM Win32_DiskDrive")
     $phys     = @()
@@ -738,9 +949,13 @@ function Get-ControleStockage {
                 if ($vol.Size -gt 0 -and $null -ne $vol.SizeRemaining) { $pct = [math]::Round((100 * [double]$vol.SizeRemaining / [double]$vol.Size)) }
                 $libreTxt = '{0} libres sur {1} ({2} %)' -f (Format-Taille $vol.SizeRemaining), (Format-Taille $vol.Size), $pct
                 $lignes.Add(("   Volume {0}: {1} — {2} — {3}" -f $lettreTxt, $vol.VolumeName, $fs, $libreTxt))
-                if ($lettreTxt -eq 'C' -and $null -ne $pct -and $pct -lt 10) {
+                if ($null -ne $pct -and $pct -lt 10 -and [double]$vol.Size -gt 20GB) {
                     $cles += 'Surveiller'
-                    $alertes += "Le disque système (C:) est rempli à plus de 90 % : le PC risque d'être lent. Gravité : moyenne. À faire : demander au vendeur de libérer l'espace ou négocier le prix."
+                    if ($lettreTxt -eq 'C') {
+                        $alertes += ("Le disque système (C:) est rempli à plus de 90 % (seulement {0} % libre) : le PC risque d'être lent. Gravité : moyenne. À faire : demander au vendeur de libérer l'espace ou négocier le prix." -f $pct)
+                    } else {
+                        $alertes += ("Le volume {0}: est rempli à plus de 90 % (seulement {1} % libre) : vérifier son contenu (doublons, fichiers du vendeur) et prévoir un nettoyage. Gravité : moyenne. À faire : demander au vendeur ce que ce volume contient." -f $lettreTxt, $pct)
+                    }
                 }
             } else {
                 $lignes.Add(("   Partition {0} : {1} — sans lettre de lecteur (récupération, EFI ou données)" -f $pt.PartitionNumber, (Format-Taille $pt.Size)))
@@ -750,6 +965,32 @@ function Get-ControleStockage {
     }
 
     $lignes.Add("Remarque : le type HDD/SSD et les détails SMART dépendent des pilotes du fabricant. Sur certains disques, Windows ne peut pas les lire sans droits administrateur — ce n'est pas une panne.")
+
+    # ---- S.M.A.R.T. bas niveau via smartctl (si disponible) ----
+    $script:SmartDonnees = @()
+    $smart = Get-SmartSynthese
+    if ($smart.Disponible) {
+        $lignes.Add('')
+        $lignes.Add('SANTÉ S.M.A.R.T. (lecture bas niveau smartctl) :')
+        foreach ($sd in $smart.Disques) {
+            $libelleSmart = if ($sd.Modele -and $sd.Modele -ne $sd.Peripherique) { '{0} ({1})' -f $sd.Modele, $sd.Peripherique } else { $sd.Peripherique }
+            $ligneSmart = ('   — {0} : {1}' -f $libelleSmart, (Get-LigneStatut $sd.Statut))
+            if ($null -ne $sd.Temperature) { $ligneSmart += (' — {0} °C' -f $sd.Temperature) }
+            if ($null -ne $sd.Heures) { $ligneSmart += (' — {0:N0} h' -f $sd.Heures) }
+            if ($sd.UsureTxt -and $sd.UsureTxt -ne '—') { $ligneSmart += (' — {0}' -f $sd.UsureTxt) }
+            if ($sd.Serie) { $ligneSmart += (' — numéro de série : {0}' -f $sd.Serie) }
+            $lignes.Add($ligneSmart)
+            if ($sd.Statut -ne 'Indisponible') { $cles += $sd.Statut }
+            foreach ($al in @($sd.Alertes)) { $alertes += ('Disque « {0} » : {1}' -f $sd.Modele, $al) }
+        }
+        if ($smart.RefusDroits) {
+            $alertes += 'Mode Administrateur requis pour lire la santé réelle des disques (S.M.A.R.T.) : relancez AchatPC en administrateur (bouton dédié) pour un diagnostic disque complet. Gravité : information.'
+        }
+        $script:SmartDonnees = @($smart.Disques)
+    } else {
+        $lignes.Add('')
+        $lignes.Add("S.M.A.R.T. bas niveau (smartctl) : non disponible — lecture de la santé disque via Windows uniquement. Pour un diagnostic disque façon CrystalDiskInfo, placez smartctl.exe dans tools/smartctl/ à côté de AchatPC.ps1.")
+    }
 
     $statut = Get-StatutLePlusGrave -Cles ($cles | Select-Object -Unique)
     if ($cles.Count -eq 0) { $statut = 'Indisponible' }
@@ -1221,8 +1462,13 @@ function Get-ControleJournaux {
         $lignes.Add("Arrêts inattendus (coupure d'alimentation, blocage) sur les 30 DERNIERS JOURS : $nbArrets")
         $recents = @($arrets | Sort-Object TimeCreated -Descending | Select-Object -First 3)
         foreach ($e in $recents) {
-            $typeEvt = switch ([int]$e.Id) { 41 { "redémarrage sans arrêt propre" } 6008 { "arrêt inattendu" } default { "événement $($e.Id)" } }
-            $lignes.Add('   — {0} : {1}' -f (Format-DateFr $e.TimeCreated), $typeEvt)
+            try {
+                $typeEvt = switch ([int]$e.Id) { 41 { "redémarrage sans arrêt propre" } 6008 { "arrêt inattendu" } default { "événement $($e.Id)" } }
+                $lignes.Add('   — {0} : {1}' -f (Format-DateFr $e.TimeCreated), $typeEvt)
+            } catch {
+                $lignes.Add('   — un événement récent illisible a été ignoré')
+                Write-Journal -Source 'Journaux (événement arrêt)' -Message $_.Exception.Message
+            }
         }
         if ($nbArrets -eq 0) { $lignes.Add('   Aucun arrêt inattendu enregistré sur la période.') }
     } else {
@@ -1232,7 +1478,13 @@ function Get-ControleJournaux {
     if ($null -ne $bsod) {
         $lignes.Add("Écrans bleus (BSOD) enregistrés sur les 30 DERNIERS JOURS : $nbBsod")
         $recentsB = @($bsod | Sort-Object TimeCreated -Descending | Select-Object -First 3)
-        foreach ($e in $recentsB) { $lignes.Add('   — {0} : erreur système grave (BSOD)' -f (Format-DateFr $e.TimeCreated)) }
+        foreach ($e in $recentsB) {
+            try { $lignes.Add('   — {0} : erreur système grave (BSOD)' -f (Format-DateFr $e.TimeCreated)) }
+            catch {
+                $lignes.Add('   — un événement BSOD récent illisible a été ignoré')
+                Write-Journal -Source 'Journaux (événement BSOD)' -Message $_.Exception.Message
+            }
+        }
         if ($nbBsod -eq 0) { $lignes.Add('   Aucun écran bleu enregistré sur la période.') }
     } else {
         $lignes.Add('Écrans bleus : lecture impossible (voir journal).')
@@ -1241,7 +1493,10 @@ function Get-ControleJournaux {
     if ($null -ne $err7) {
         $lignes.Add("Événements Critique/Erreur dans le journal Système sur les 7 DERNIERS JOURS : $($err7.Count)")
         $sources = @($err7 | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 5)
-        foreach ($g in $sources) { $lignes.Add('   — {0} : {1} événement(s)' -f $g.Name, $g.Count) }
+        foreach ($g in $sources) {
+            try { $lignes.Add('   — {0} : {1} événement(s)' -f ([string]$g.Name).Replace('{', '(').Replace('}', ')'), $g.Count) }
+            catch { Write-Journal -Source 'Journaux (source)' -Message $_.Exception.Message }
+        }
         $lignes.Add("Remarque : des erreurs isolées sont normales sur tout PC. Seuls les arrêts inattendus répétés ou les écrans bleus sont de vrais signaux d'alerte.")
     }
 
@@ -1529,6 +1784,7 @@ function ConvertTo-RapportHtml {
     [void]$sb.AppendLine('.carte{background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(23,32,51,.07);margin:0 0 14px;padding:16px 20px;border-left:6px solid #64748B;transition:transform .15s,box-shadow .15s}')
     [void]$sb.AppendLine('.carte:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(23,32,51,.13)}')
     [void]$sb.AppendLine('.carte.st-Reussi{border-left-color:#22A06B}.carte.st-Surveiller{border-left-color:#D9A514}.carte.st-Echec{border-left-color:#DC2626}.carte.st-Indisponible{border-left-color:#64748B}.carte.st-DroitsRequis{border-left-color:#8b5cf6}')
+    [void]$sb.AppendLine('.smart-mesures{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.smart-mesure{flex:1 1 150px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 12px;text-align:center}.smart-mesure span{display:block;font-size:11px;color:#64748B;text-transform:uppercase;letter-spacing:.04em}.smart-mesure b{font-size:16px}')
     [void]$sb.AppendLine('.tete{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.tete h3{margin:0;font-size:16px;font-weight:700;flex:1 1 auto}')
     [void]$sb.AppendLine('.badge{color:#fff;border-radius:999px;padding:3px 12px;font-size:11.5px;font-weight:700;white-space:nowrap}')
     [void]$sb.AppendLine('.apercu{margin:8px 0 4px;color:#475569;font-size:13.5px}')
@@ -1649,6 +1905,27 @@ function ConvertTo-RapportHtml {
         }
         [void]$sb.AppendLine('<details><summary>Voir le détail technique</summary><pre>' + (ConvertTo-HtmlTexte (Expand-Texte $res.Texte)) + '</pre></details>')
         [void]$sb.AppendLine('</article>')
+        if ($res.Nom -eq 'Stockage' -and $script:SmartDonnees.Count -gt 0) {
+            [void]$sb.AppendLine('<h2 class="section" style="margin-top:20px">Santé S.M.A.R.T. des disques (smartctl)</h2>')
+            foreach ($sd in $script:SmartDonnees) {
+                $cSmart = $couleurs[$sd.Statut]
+                $libSmart = Get-LigneStatut $sd.Statut
+                [void]$sb.AppendLine('<article class="carte st-' + $sd.Statut + '" data-statut="' + $sd.Statut + '" data-alertes="0">')
+                [void]$sb.AppendLine('<div class="tete"><span class="badge" style="background:' + $cSmart + '">' + (ConvertTo-HtmlTexte $libSmart) + '</span><h3>' + (ConvertTo-HtmlTexte ($sd.Modele + ' — ' + $sd.Peripherique)) + '</h3></div>')
+                [void]$sb.AppendLine('<div class="smart-mesures">')
+                $mesures = @(
+                    , @('🌡 Température', $(if ($null -ne $sd.Temperature) { ('{0} °C' -f $sd.Temperature) } else { 'n/d' }))
+                    , @('⏱ Heures d''usage', $(if ($null -ne $sd.Heures) { ('{0:N0} h' -f $sd.Heures) } else { 'n/d' }))
+                    , @('⏻ Allumages', $(if ($null -ne $sd.Allumages) { [string]$sd.Allumages } else { 'n/d' }))
+                    , @('🧱 Usure / secteurs', $(if ($sd.UsureTxt) { $sd.UsureTxt } else { 'n/d' }))
+                )
+                foreach ($m in $mesures) { [void]$sb.AppendLine('<div class="smart-mesure"><span>' + (ConvertTo-HtmlTexte $m[0]) + '</span><b>' + (ConvertTo-HtmlTexte $m[1]) + '</b></div>') }
+                [void]$sb.AppendLine('</div>')
+                if ($sd.Serie) { [void]$sb.AppendLine('<p class="apercu">Numéro de série : ' + (ConvertTo-HtmlTexte (Expand-Texte $sd.Serie)) + '</p>') }
+                if ($sd.Bruts) { [void]$sb.AppendLine('<details><summary>Voir les attributs S.M.A.R.T. bruts</summary><pre>' + (ConvertTo-HtmlTexte $sd.Bruts) + '</pre></details>') }
+                [void]$sb.AppendLine('</article>')
+            }
+        }
     }
 
     [void]$sb.AppendLine('<h2 class="section">Fiche technique</h2>')
@@ -2692,6 +2969,10 @@ function Invoke-AutoTest {
         'batterieSante' = 68
     }
     $txt = ConvertTo-RapportTexte -Resultats $res -ResumeMachine $machineTxt
+    $script:SmartDonnees = @(
+        @{ Peripherique = '/dev/nvme0'; Modele = 'SK hynix BC511 NVMe 512GB'; Statut = 'Surveiller'; Temperature = 60; Heures = 4123; Allumages = 2109; UsureTxt = 'usure : 12 % utilisée'; Serie = '{SERIE:NJ12N3456789}'; EstNvme = $true; Alertes = @(); Bruts = "critical_warning : 0`ntemperature : 60`navailable_spare : 100`npercentage_used : 12`npower_on_hours : 4123" }
+        @{ Peripherique = '/dev/sda'; Modele = 'HGST HTS541010A9E680'; Statut = 'Reussi'; Temperature = 38; Heures = 8921; Allumages = 3051; UsureTxt = 'secteurs réalloués : 0'; Serie = '{SERIE:JA1000XYZ98765}'; EstNvme = $false; Alertes = @(); Bruts = "5   Reallocated_Sector_CT   actuel 100   pire 100   seuil 5    brut 0`n197 Current_Pending_Sector  actuel 100   pire 100   seuil 0    brut 0`n198 Offline_Uncorrectable   actuel 100   pire 100   seuil 0    brut 0" }
+    )
     $quotaDemo = @{
         Premium          = $true
         Filigrane        = $false

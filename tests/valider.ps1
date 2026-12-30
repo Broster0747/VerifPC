@@ -46,6 +46,9 @@ if (Test-Path $audit) {
 Write-Host '--- Tests unitaires licences/crédits ---' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'test_licences.ps1')
 Verifier 'Tests unitaires licences' ($LASTEXITCODE -eq 0) "échecs : $LASTEXITCODE"
+Write-Host '--- Tests unitaires S.M.A.R.T. (smartctl) ---' -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot 'test_smart.ps1')
+Verifier 'Tests unitaires S.M.A.R.T.' ($LASTEXITCODE -eq 0) "échecs : $LASTEXITCODE"
 
 # 3. Génération du rapport d'exemple (-AutoTest)
 $dossierTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } elseif ($env:TEMP) { $env:TEMP } else { '/tmp' }

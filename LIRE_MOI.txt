@@ -14,6 +14,15 @@ DEMARRAGE RAPIDE
 6. Enregistrer un rapport (TXT ou HTML) avec les boutons du bas
    si besoin.
 
+NOUVEAUTES v3.2 - SANTE S.M.A.R.T. DES DISQUES (FACON CRYSTALDISKINFO)
+- Si smartctl.exe (smartmontools) est place dans tools\smartctl\ a cote
+  de AchatPC.ps1 : lecture de la sante REELLE des disques (secteurs
+  defaillants, usure SSD, temperature, heures d'usage) avec cartes
+  detaillees dans le rapport. Necessite de relancer en administrateur.
+- Sans smartctl : tout fonctionne, avec les informations Windows.
+- Corrections : alerte d'espace disque sur TOUS les volumes, alertes
+  vides supprimees, lecture du journal evenementielle plus robuste.
+
 NOUVEAUTES v3.1 - LICENCES, CREDITS ET MARQUE BLANCHE
 - Bouton "Licence et boutique" : activez une licence (jeton recu
   apres paiement) et configurez votre MARQUE BLANCHE (nom de
